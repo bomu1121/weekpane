@@ -10,7 +10,19 @@ WeekPane is distributed as a plugin ZIP. Wensu can install it from the plugin pa
 | Default branch | `main` |
 | One plugin per repository | Yes |
 | License | MIT |
-| Release asset | `weekpane.workbench-<version>.zip` + `.sha256` |
+| Release asset | `weekpane.workbench-<version>.zip` + `.sha256` + `registry.json` |
+
+## Update registry
+
+`plugin/plugin.json` declares a stable HTTPS registry URL:
+
+```text
+https://github.com/bomu1121/weekpane/releases/latest/download/registry.json
+```
+
+`npm run package` computes SHA256 from the actual ZIP and writes `dist/registry.json` with `id`, `version`, `zip`, `sha256` and `minAppVersion`. Wensu reads this file from the plugin page ("检查更新") and only shows the version difference; it does not download or install automatically. When the selected ZIP has a sibling `.sha256`, Wensu verifies it before replacing the current plugin.
+
+Publish the ZIP, `.sha256` and `registry.json` together. If an older release has no registry asset, the stable latest URL returns 404 until a new release is published or the asset is uploaded manually.
 
 ## Versioning
 
@@ -34,6 +46,7 @@ Pushing the tag runs `.github/workflows/release.yml`, which verifies, packages a
 
 - `weekpane.workbench-<version>.zip`
 - `weekpane.workbench-<version>.zip.sha256`
+- `registry.json` (host update-check metadata)
 
 ## Package layout
 
@@ -63,6 +76,6 @@ Each release should state the Wensu commit/tag used for host integration verific
 
 ## Not supported yet
 
-- No marketplace, download counts, update checks or signatures.
+- No marketplace, download counts or signatures.
 - No direct install from a URL; download the ZIP first.
-- No plugin auto-update.
+- Update checks are read-only: no automatic ZIP download or install.

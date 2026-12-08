@@ -128,7 +128,7 @@ week.ai:   generate
 - Git 提交不等于完整工作。测试是否通过、是否上线、验收结论和用户反馈必须在「补充说明」里人工提供。
 - 模型条目通过证据校验只代表引用的提交存在，不代表总结一定正确，仍需人读一遍。
 - 首版只支持单仓库；不做多仓库聚合、作者别名、Word/PDF 和团队协作。
-- 周报历史只在本机，最多 20 份；没有云端归档和自动更新。
+- 周报历史只在本机，最多 20 份；没有云端归档。文溯插件页只检查 Release 版本，不会自动下载或安装。
 - 真实 AI 成稿取决于本机是否已配置可用的模型和 API Key。
 
 ## 发布
@@ -143,9 +143,10 @@ npm run package
 ```text
 weekpane.workbench-<version>.zip
 weekpane.workbench-<version>.zip.sha256
+registry.json
 ```
 
-版本号必须同时修改 `package.json` 和 `plugin/plugin.json`。推送 `v<version>` tag 会触发 GitHub Release。完整流程见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+`registry.json` 由打包脚本按版本、ZIP 地址和 SHA256 生成，宿主「检查更新」读取它，只显示版本差。版本号必须同时修改 `package.json` 和 `plugin/plugin.json`。推送 `v<version>` tag 会触发 GitHub Release，并上传 ZIP、SHA256 与 registry。完整流程见 [`docs/RELEASING.md`](docs/RELEASING.md)。
 
 ## License
 

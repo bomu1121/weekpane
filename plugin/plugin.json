@@ -7,6 +7,7 @@
   "description": "把本地项目所有分支在指定时间窗内的 Git 提交整理成可核对的周报：先审查证据，再用文溯当前模型生成。",
   "author": "yebian",
   "repository": "https://github.com/bomu1121/weekpane",
+  "registry": "https://github.com/bomu1121/weekpane/releases/latest/download/registry.json",
   "license": "MIT",
   "icon": "icon.svg",
   "features": [
