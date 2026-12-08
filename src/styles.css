@@ -198,6 +198,16 @@ button:disabled { cursor: default; opacity: 0.45; }
   z-index: 35;
 }
 .app-banner.is-error { background: color-mix(in srgb, var(--wp-red) 9%, var(--wp-surface)); color: var(--wp-red); }
+.app-banner.is-progress {
+  gap: 10px;
+  background: color-mix(in srgb, var(--wp-blue) 7%, var(--wp-surface));
+  color: var(--wp-ink-2);
+}
+.app-progress-label { flex: 0 0 auto; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-progress-track { flex: 1; height: 3px; border-radius: 999px; background: color-mix(in srgb, var(--wp-blue) 16%, var(--wp-surface)); overflow: hidden; }
+.app-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--wp-blue); transition: width 160ms linear; }
+.app-progress-pct { flex: 0 0 auto; min-width: 30px; text-align: right; font-variant-numeric: tabular-nums; color: var(--wp-ink-3); }
+.app-banner.is-progress button { margin-left: 0; padding: 2px 8px; border: 1px solid currentColor; border-radius: 5px; text-decoration: none; }
 .app-banner.is-notice { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); border: 1px solid var(--wp-border); border-radius: 8px; background: var(--wp-ink); color: var(--wp-surface); padding: 8px 14px; box-shadow: var(--wp-shadow); z-index: 100; animation: rise 180ms ease-out; }
 .app-banner button { margin-left: auto; border: 0; background: transparent; color: inherit; font-size: 11px; text-decoration: underline; }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type {
   DateRange,
   GenerateResult,
@@ -47,6 +47,8 @@ export function App() {
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [generating, setGenerating] = useState(false)
+  const [progress, setProgress] = useState<{ percent: number; message: string } | null>(null)
+  const generateAbort = useRef<AbortController | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [evidenceOpen, setEvidenceOpen] = useState(() => window.innerWidth > 1180)
@@ -128,17 +130,30 @@ export function App() {
     void scanFor(repo.path, author, nextRange)
   }
 
+  function cancelGenerate(): void {
+    generateAbort.current?.abort()
+  }
+
   async function generate(): Promise<void> {
-    if (!repo || !scan) return
+    if (!repo || !scan || generating) return
+    const controller = new AbortController()
+    generateAbort.current = controller
     setGenerating(true)
     setError('')
+    setProgress({ percent: 0, message: '正在准备生成…' })
     try {
-      const data = await rpc.generate({
-        ...paramsFor(repo.path),
-        excluded: [...excluded],
-        extraContext: extra,
-        tone,
-      })
+      const data = await rpc.generate(
+        {
+          ...paramsFor(repo.path),
+          excluded: [...excluded],
+          extraContext: extra,
+          tone,
+        },
+        {
+          signal: controller.signal,
+          onProgress: (item) => setProgress({ percent: item.percent, message: item.message }),
+        },
+      )
       const nextMarkdown = renderMarkdown(data, scan)
       setResult(data)
       setMarkdown(nextMarkdown)
@@ -156,9 +171,12 @@ export function App() {
       }
       flash((data.warning || saveWarning || (data.engine === 'ai' ? '周报已生成并保存' : '已生成本地草稿并保存')).slice(0, 260))
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      if (controller.signal.aborted) flash('已取消生成')
+      else setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
+      if (generateAbort.current === controller) generateAbort.current = null
       setGenerating(false)
+      setProgress(null)
     }
   }
 
@@ -336,6 +354,16 @@ export function App() {
         </div>
       </header>
 
+      {generating && (
+        <div class="app-banner is-progress" role="status" aria-live="polite">
+          <span class="app-progress-label">{progress?.message || '正在生成周报…'}</span>
+          <span class="app-progress-track" aria-hidden="true">
+            <i class="app-progress-fill" style={{ width: `${Math.max(2, progress?.percent || 0)}%` }} />
+          </span>
+          <span class="app-progress-pct">{Math.round(progress?.percent || 0)}%</span>
+          <button type="button" onClick={cancelGenerate}>取消</button>
+        </div>
+      )}
       {error && (
         <div class="app-banner is-error">
           <span>{error}</span>

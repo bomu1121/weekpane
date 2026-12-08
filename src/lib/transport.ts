@@ -1,4 +1,9 @@
-import { applyThemeTokens, createPaneClient, type PaneTheme } from './wensu-pane'
+import {
+  applyThemeTokens,
+  createPaneClient,
+  type PaneCallOptions,
+  type PaneTheme,
+} from './wensu-pane'
 import type {
   GenerateParams,
   GenerateResult,
@@ -41,7 +46,7 @@ export function isEmbedded(): boolean {
   }
 }
 
-function call<T>(method: RpcMethod, params: RpcParams): Promise<T> {
+function call<T>(method: RpcMethod, params: RpcParams, options?: PaneCallOptions): Promise<T> {
   if (fixtureMode) {
     return import('./mock').then((mock) => mock.call(method, params) as Promise<T>)
   }
@@ -49,7 +54,7 @@ function call<T>(method: RpcMethod, params: RpcParams): Promise<T> {
     return Promise.reject(new Error('WeekPane 需要从文溯插件面板打开；独立页面请加 ?fixture。'))
   }
   const capability = AI_METHODS.has(method) ? 'week.ai' : 'week.read'
-  return pane.call<T>(capability, method, params, 120_000)
+  return pane.call<T>(capability, method, params, { timeoutMs: 120_000, ...options })
 }
 
 export function startTransport(): () => void {
@@ -87,7 +92,8 @@ export const rpc = {
   inspect: (path: string) => call<RepoInfo>('inspect', { path }),
   pickRepo: () => call<string | null>('pickRepo', {}),
   scan: (params: ScanParams) => call<ScanResult>('scan', { ...params }),
-  generate: (params: GenerateParams) => call<GenerateResult>('generate', { ...params }),
+  generate: (params: GenerateParams, options?: PaneCallOptions) =>
+    call<GenerateResult>('generate', { ...params }, options),
   listReports: () => call<ReportSummary[]>('listReports', {}),
   loadReport: (id: string) => call<ReportRecord>('loadReport', { id }),
   deleteReport: (id: string) => call<boolean>('deleteReport', { id }),
