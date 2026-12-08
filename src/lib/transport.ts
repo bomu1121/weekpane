@@ -1,0 +1,95 @@
+import { applyThemeTokens, createPaneClient, type PaneTheme } from './wensu-pane'
+import type {
+  GenerateParams,
+  GenerateResult,
+  RecentRepo,
+  ReportRecord,
+  ReportSummary,
+  RepoInfo,
+  ScanParams,
+  ScanResult,
+} from '../types'
+
+export type RpcMethod =
+  | 'listRecent'
+  | 'inspect'
+  | 'pickRepo'
+  | 'scan'
+  | 'generate'
+  | 'listReports'
+  | 'loadReport'
+  | 'deleteReport'
+  | 'saveReportDraft'
+
+type RpcParams = Record<string, unknown>
+
+// `generate` is the only method that reaches the host model. Everything else
+// reads Git evidence or local report history. Both capabilities are declared
+// in plugin/plugin.json and checked by the host before invocation.
+const AI_METHODS = new Set<RpcMethod>(['generate'])
+
+const pane = createPaneClient({ timeoutMs: 120_000, readyTimeoutMs: 1_500 })
+let active = true
+
+export const fixtureMode = new URLSearchParams(window.location.search).has('fixture')
+
+export function isEmbedded(): boolean {
+  try {
+    return window.parent !== window
+  } catch {
+    return false
+  }
+}
+
+function call<T>(method: RpcMethod, params: RpcParams): Promise<T> {
+  if (fixtureMode) {
+    return import('./mock').then((mock) => mock.call(method, params) as Promise<T>)
+  }
+  if (!isEmbedded()) {
+    return Promise.reject(new Error('WeekPane 需要从文溯插件面板打开；独立页面请加 ?fixture。'))
+  }
+  const capability = AI_METHODS.has(method) ? 'week.ai' : 'week.read'
+  return pane.call<T>(capability, method, params, 120_000)
+}
+
+export function startTransport(): () => void {
+  if (fixtureMode) {
+    const previewMode = new URLSearchParams(window.location.search).get('mode') === 'dark' ? 'dark' : 'light'
+    document.documentElement.dataset.mode = previewMode
+    return () => {}
+  }
+  const stopTheme = pane.onTheme((theme: PaneTheme) => {
+    applyThemeTokens(theme)
+  })
+  const stopActive = pane.onActive((next) => {
+    active = next
+  })
+  void pane.ready()
+  return () => {
+    stopTheme()
+    stopActive()
+  }
+}
+
+export function signalPainted(): void {
+  if (fixtureMode) return
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    pane.markPainted()
+  }))
+}
+
+export function isActive(): boolean {
+  return active
+}
+
+export const rpc = {
+  listRecent: () => call<RecentRepo[]>('listRecent', {}),
+  inspect: (path: string) => call<RepoInfo>('inspect', { path }),
+  pickRepo: () => call<string | null>('pickRepo', {}),
+  scan: (params: ScanParams) => call<ScanResult>('scan', { ...params }),
+  generate: (params: GenerateParams) => call<GenerateResult>('generate', { ...params }),
+  listReports: () => call<ReportSummary[]>('listReports', {}),
+  loadReport: (id: string) => call<ReportRecord>('loadReport', { id }),
+  deleteReport: (id: string) => call<boolean>('deleteReport', { id }),
+  saveReportDraft: (id: string, markdown: string) => call<ReportSummary>('saveReportDraft', { id, markdown }),
+}

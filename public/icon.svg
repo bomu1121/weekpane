@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="WeekPane">
+  <rect width="64" height="64" rx="15" fill="#1f2328"/>
+  <path d="M14 18h7l5.2 23h.1L32 18h6.7l5.7 23h.1L49.7 18H57l-8.4 31h-7.1L36 27.4h-.1L30.5 49h-7.1z" fill="#f1e8d7"/>
+  <path d="M14 55h36" stroke="#b68b45" stroke-width="2" stroke-linecap="round"/>
+</svg>

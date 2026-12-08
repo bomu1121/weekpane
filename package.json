@@ -1,0 +1,24 @@
+{
+  "name": "weekpane",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "WeekPane: a git evidence weekly report workbench plugin for Wensu",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm run build && node tools/verify.mjs",
+    "install:local": "npm run build && node tools/install-local.mjs",
+    "package": "npm run build && node tools/package.mjs"
+  },
+  "dependencies": {
+    "preact": "^10.25.4"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.9.2",
+    "fflate": "^0.8.4",
+    "typescript": "~5.7.3",
+    "vite": "^6.0.7"
+  }
+}
