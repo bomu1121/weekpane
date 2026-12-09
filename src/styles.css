@@ -100,6 +100,32 @@ button:disabled { cursor: default; opacity: 0.45; }
 ::selection { background: var(--wp-selected); }
 :focus-visible { outline: 2px solid color-mix(in srgb, var(--wp-blue) 55%, transparent); outline-offset: 1px; }
 
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb, color-mix(in srgb, var(--wp-ink) 12%, transparent)) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb, color-mix(in srgb, var(--wp-ink) 12%, transparent));
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover, color-mix(in srgb, var(--wp-ink) 26%, transparent));
+  background-clip: content-box;
+}
+
 .app-shell {
   height: 100%;
   display: flex;
