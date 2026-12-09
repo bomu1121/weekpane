@@ -312,7 +312,6 @@ button:disabled { cursor: default; opacity: 0.45; }
   border-radius: 3px;
   background: var(--wp-surface);
   box-shadow: var(--wp-shadow);
-  animation: paperIn 240ms ease-out;
 }
 .paper::before { content: ''; display: block; height: 1px; margin: -36px -46px 34px; background: var(--wp-gold); opacity: 0.65; }
 .paper-head { display: flex; gap: 20px; align-items: flex-start; padding-bottom: 18px; border-bottom: 1px solid var(--wp-border); }
@@ -388,7 +387,6 @@ button:disabled { cursor: default; opacity: 0.45; }
 
 @keyframes pulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1); } }
 @keyframes shimmer { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
-@keyframes paperIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 /* Evidence */

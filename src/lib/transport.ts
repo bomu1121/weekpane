@@ -65,6 +65,10 @@ export function startTransport(): () => void {
   }
   const stopTheme = pane.onTheme((theme: PaneTheme) => {
     applyThemeTokens(theme)
+    const surface = theme.tokens['--shell-surface']
+    if (typeof surface === 'string' && surface.trim()) {
+      document.documentElement.style.background = surface.trim()
+    }
   })
   const stopActive = pane.onActive((next) => {
     active = next
