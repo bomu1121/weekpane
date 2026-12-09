@@ -1,0 +1,20 @@
+{
+  "name": "WeekPane",
+  "summary": "把本地 Git 提交整理成可核对的周报，再用文溯当前模型生成。",
+  "description": "扫描本地项目所有分支在指定时间窗内的提交，生成前逐条审查或排除证据；生成时显示阶段进度并支持取消。周报保存在本机，可回看最近 20 份与手改稿。API Key 不交给插件。",
+  "author": "yebian",
+  "license": "MIT",
+  "repository": "https://github.com/bomu1121/weekpane",
+  "categories": [
+    "生产力",
+    "AI"
+  ],
+  "keywords": [
+    "周报",
+    "git",
+    "提交",
+    "总结",
+    "模型"
+  ],
+  "screenshots": []
+}
