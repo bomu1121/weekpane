@@ -1,5 +1,6 @@
 import { render } from 'preact'
 import { App } from './App'
+import './styles/workbench-base.css'
 import './styles.css'
 
 const THEMES = ['neutral', 'warm', 'graphite', 'noblue']
@@ -31,7 +32,7 @@ function applyInitialTheme(): void {
   root.dataset.mode = resolvedMode
   root.style.colorScheme = resolvedMode
   root.style.background =
-    colorValue(params.get('bg')) || (resolvedMode === 'dark' ? '#151514' : '#f7f7f5')
+    colorValue(params.get('bg')) || (resolvedMode === 'dark' ? '#0d0d0d' : '#f3f3f3')
 }
 
 applyInitialTheme()
