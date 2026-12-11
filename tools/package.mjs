@@ -55,10 +55,11 @@ assert(panel.context === 'workbench', 'panel context must be workbench')
 assert(panel.local === 'index.html', 'panel local must be index.html')
 assert(
   Array.isArray(panel.capabilities) &&
-    panel.capabilities.length === 2 &&
+    panel.capabilities.length === 3 &&
     panel.capabilities.includes('week.read') &&
-    panel.capabilities.includes('week.ai'),
-  'panel capabilities must be week.read + week.ai',
+    panel.capabilities.includes('week.ai') &&
+    panel.capabilities.includes('week.archive'),
+  'panel capabilities must be week.read + week.ai + week.archive',
 )
 assert(manifest.icon === 'icon.svg', 'plugin.json icon must be icon.svg')
 assert(fs.existsSync(path.join(siteDir, 'icon.svg')), 'site/icon.svg is missing')
