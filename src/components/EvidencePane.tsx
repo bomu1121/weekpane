@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { CommitEvidence, GenerateResult, ScanResult } from '../types'
 import { dayKey, dayLabel, timeLabel } from '../lib/dates'
+import { commitKey, evidenceKey } from '../lib/commits'
 import { CheckIcon, ChevronIcon, FileIcon, SearchIcon, XIcon } from './Icons'
 
 type Props = {
@@ -18,8 +19,11 @@ type Group = { key: string; label: string; commits: CommitEvidence[] }
 function groupCommits(commits: CommitEvidence[], mode: 'day' | 'branch'): Group[] {
   const groups = new Map<string, Group>()
   for (const commit of commits) {
-    const key = mode === 'day' ? dayKey(commit.iso) : commit.source || 'HEAD'
-    const label = mode === 'day' ? dayLabel(key) : key
+    const branch = commit.source || 'HEAD'
+    const key = mode === 'day' ? dayKey(commit.iso) : `${commit.repo || ''}::${branch}`
+    const label = mode === 'day'
+      ? dayLabel(key)
+      : commit.repo && commit.repo !== 'HEAD' ? `${commit.repo} · ${branch}` : branch
     const existing = groups.get(key)
     if (existing) existing.commits.push(commit)
     else groups.set(key, { key, label, commits: [commit] })
@@ -40,7 +44,7 @@ export function EvidencePane(props: Props) {
     const text = query.trim().toLowerCase()
     if (!text) return props.scan.commits
     return props.scan.commits.filter((commit) =>
-      [commit.subject, commit.body, commit.author, commit.source, ...commit.files]
+      [commit.subject, commit.body, commit.author, commit.repo || '', commit.source, ...commit.files]
         .join(' ')
         .toLowerCase()
         .includes(text),
@@ -50,7 +54,7 @@ export function EvidencePane(props: Props) {
   const selected = props.scan.commits.length - props.excluded.size
   const cited = useMemo(() => {
     const map = new Map<string, string>()
-    for (const item of props.result?.evidence || []) map.set(item.hash, item.id)
+    for (const item of props.result?.evidence || []) map.set(evidenceKey(item), item.id)
     return map
   }, [props.result])
 
@@ -58,7 +62,7 @@ export function EvidencePane(props: Props) {
     if (!props.highlight) return
     const item = props.result?.evidence.find((evidence) => evidence.id === props.highlight)
     if (!item) return
-    const element = rows.current.get(item.hash)
+    const element = rows.current.get(evidenceKey(item))
     if (element) {
       element.scrollIntoView({ block: 'center', behavior: 'smooth' })
       element.classList.add('is-flash')
@@ -112,26 +116,29 @@ export function EvidencePane(props: Props) {
               <span>{group.commits.length}</span>
             </div>
             {group.commits.map((commit) => {
-              const excluded = props.excluded.has(commit.hash)
-              const evidenceId = cited.get(commit.hash)
-              const isExpanded = expanded === commit.hash
+              const key = commitKey(commit, props.scan.path)
+              const rowKey = commit.key || commit.hash
+              const excluded = props.excluded.has(key)
+              const evidenceId = cited.get(key) || cited.get(commit.hash)
+              const isExpanded = expanded === key
               return (
                 <div
                   class={`commit-row ${excluded ? 'is-excluded' : ''} ${evidenceId ? 'is-cited' : ''}`}
-                  key={commit.hash}
+                  key={rowKey}
                   ref={(element) => {
-                    if (element) rows.current.set(commit.hash, element)
-                    else rows.current.delete(commit.hash)
+                    if (element) rows.current.set(rowKey, element)
+                    else rows.current.delete(rowKey)
                   }}
                 >
                   <label class="commit-check" title={excluded ? '纳入周报' : '从周报排除'}>
-                    <input type="checkbox" checked={!excluded} onChange={() => props.onToggle(commit.hash)} />
+                    <input type="checkbox" checked={!excluded} onChange={() => props.onToggle(key)} />
                     <span class="commit-checkmark"><CheckIcon size={11} /></span>
                   </label>
-                  <button type="button" class="commit-main" onClick={() => setExpanded(isExpanded ? '' : commit.hash)}>
+                  <button type="button" class="commit-main" onClick={() => setExpanded(isExpanded ? '' : key)}>
                     <span class="commit-subject">{commit.subject}</span>
                     <span class="commit-meta">
                       <span>{timeLabel(commit.iso)}</span>
+                      {props.scan.repos && props.scan.repos.length > 1 && <span class="commit-repo">{commit.repo}</span>}
                       <span class="commit-branch">{commit.source || 'HEAD'}</span>
                       <span class="commit-stat"><i>+{commit.additions}</i><b>−{commit.deletions}</b></span>
                       {evidenceId && <span class="commit-eid">{evidenceId}</span>}

@@ -11,6 +11,8 @@ import type {
   ReportRecord,
   ReportSummary,
   RepoInfo,
+  SaveArchiveParams,
+  SavedArchive,
   ScanParams,
   ScanResult,
 } from '../types'
@@ -19,12 +21,15 @@ export type RpcMethod =
   | 'listRecent'
   | 'inspect'
   | 'pickRepo'
+  | 'pickRepos'
   | 'scan'
   | 'generate'
   | 'listReports'
   | 'loadReport'
   | 'deleteReport'
   | 'saveReportDraft'
+  | 'listFolders'
+  | 'saveArchive'
 
 type RpcParams = Record<string, unknown>
 
@@ -32,6 +37,7 @@ type RpcParams = Record<string, unknown>
 // reads Git evidence or local report history. Both capabilities are declared
 // in plugin/plugin.json and checked by the host before invocation.
 const AI_METHODS = new Set<RpcMethod>(['generate'])
+const ARCHIVE_METHODS = new Set<RpcMethod>(['listFolders', 'saveArchive'])
 
 const pane = createPaneClient({ timeoutMs: 120_000, readyTimeoutMs: 1_500 })
 let active = true
@@ -53,7 +59,11 @@ function call<T>(method: RpcMethod, params: RpcParams, options?: PaneCallOptions
   if (!isEmbedded()) {
     return Promise.reject(new Error('WeekPane 需要从文溯插件面板打开；独立页面请加 ?fixture。'))
   }
-  const capability = AI_METHODS.has(method) ? 'week.ai' : 'week.read'
+  const capability = AI_METHODS.has(method)
+    ? 'week.ai'
+    : ARCHIVE_METHODS.has(method)
+      ? 'week.archive'
+      : 'week.read'
   return pane.call<T>(capability, method, params, { timeoutMs: 120_000, ...options })
 }
 
@@ -95,6 +105,7 @@ export const rpc = {
   listRecent: () => call<RecentRepo[]>('listRecent', {}),
   inspect: (path: string) => call<RepoInfo>('inspect', { path }),
   pickRepo: () => call<string | null>('pickRepo', {}),
+  pickRepos: () => call<string[]>('pickRepos', {}),
   scan: (params: ScanParams) => call<ScanResult>('scan', { ...params }),
   generate: (params: GenerateParams, options?: PaneCallOptions) =>
     call<GenerateResult>('generate', { ...params }, options),
@@ -102,4 +113,6 @@ export const rpc = {
   loadReport: (id: string) => call<ReportRecord>('loadReport', { id }),
   deleteReport: (id: string) => call<boolean>('deleteReport', { id }),
   saveReportDraft: (id: string, markdown: string) => call<ReportSummary>('saveReportDraft', { id, markdown }),
+  listFolders: () => call<string[]>('listFolders', {}),
+  saveArchive: (params: SaveArchiveParams) => call<SavedArchive>('saveArchive', { ...params }),
 }

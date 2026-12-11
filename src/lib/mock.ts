@@ -246,6 +246,30 @@ const generated: GenerateResult = {
   report: {
     title: 'yebian 工作周报',
     summary: '本周把 Git 工作台、插件宿主和阅读器锚点三条线收口，重点在可见性、证据核对和宿主主题一致性。',
+    brief: [
+      { summary: 'GitPane 仓库栏、长行 diff 与宿主主题完成对齐，补齐横向滚动和窄栏首字母。', evidenceIds: ['E1', 'E2'] },
+      { summary: '插件宿主增加周报工作台上下文与 AI 使用权限，复用同一套主题握手。', evidenceIds: ['E3', 'E8'] },
+      { summary: 'WeekPane 完成全分支时间窗扫描，并把模型输出逐条绑定到提交证据。', evidenceIds: ['E4', 'E9'] },
+      { summary: '阅读器不再静默隐藏失效锚点，改为明确提示并补齐移动、歧义恢复测试。', evidenceIds: ['E5', 'E6'] },
+      { summary: '图谱选中节点在重建索引后保持可见，减少重排后的跳失。', evidenceIds: ['E10'] },
+    ],
+    briefGroups: [
+      {
+        heading: '桌面端',
+        items: [
+          { summary: 'GitPane 仓库栏、长行 diff 与宿主主题完成对齐，补齐横向滚动和窄栏首字母。', evidenceIds: ['E1', 'E2'] },
+          { summary: '插件宿主增加周报工作台上下文与 AI 使用权限，复用同一套主题握手。', evidenceIds: ['E3', 'E8'] },
+        ],
+      },
+      {
+        heading: '笔记与搜索',
+        items: [
+          { summary: 'WeekPane 完成全分支时间窗扫描，并把模型输出逐条绑定到提交证据。', evidenceIds: ['E4', 'E9'] },
+          { summary: '阅读器不再静默隐藏失效锚点，改为明确提示并补齐移动、歧义恢复测试。', evidenceIds: ['E5', 'E6'] },
+          { summary: '图谱选中节点在重建索引后保持可见，减少重排后的跳失。', evidenceIds: ['E10'] },
+        ],
+      },
+    ],
     sections: [
       {
         heading: '本周重点',
@@ -313,7 +337,9 @@ function delay<T>(value: T): Promise<T> {
 
 export function call(method: string, params: Record<string, unknown>): Promise<unknown> {
   if (method === 'listRecent') return delay(repo.recent)
+  if (method === 'listFolders') return delay(['待整理', '开发测试', '周报'])
   if (method === 'pickRepo') return delay(repo.path)
+  if (method === 'pickRepos') return delay([repo.path])
   if (method === 'inspect') return delay(repo)
   if (method === 'scan') {
     const author = typeof params.author === 'string' ? params.author.trim().toLowerCase() : ''
@@ -343,5 +369,13 @@ export function call(method: string, params: Record<string, unknown>): Promise<u
     return delay({ ...historySummary, updatedAt: Math.floor(Date.now() / 1000), hasMarkdown: true })
   }
   if (method === 'deleteReport') return delay(true)
+  if (method === 'saveArchive') {
+    const parent = typeof params.parent === 'string' ? params.parent.trim() : ''
+    const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : '周报'
+    return delay({
+      relPath: parent ? `${parent}/${title}.md` : `${title}.md`,
+      id: 'fixture-archive',
+    })
+  }
   return Promise.reject(new Error(`fixture 不支持 ${method}`))
 }

@@ -32,6 +32,9 @@ export interface AuthorInfo {
 }
 
 export interface CommitEvidence {
+  key?: string
+  repo?: string
+  repoPath?: string
   hash: string
   shortHash: string
   author: string
@@ -46,6 +49,21 @@ export interface CommitEvidence {
   deletions: number
   merge: boolean
   binary: boolean
+}
+
+export interface RepoScan {
+  path: string
+  name: string
+  branch: string
+  head: string
+  author: string
+  email: string
+  branches: BranchInfo[]
+  additions: number
+  deletions: number
+  total: number
+  truncated: boolean
+  scannedBranches: number
 }
 
 export interface ScanResult {
@@ -66,6 +84,7 @@ export interface ScanResult {
   total: number
   truncated: boolean
   scannedBranches: number
+  repos?: RepoScan[]
 }
 
 export interface ReportItem {
@@ -81,6 +100,8 @@ export interface ReportSection {
 export interface WeeklyReport {
   title: string
   summary: string
+  brief?: Array<ReportItem | string>
+  briefGroups?: ReportSection[]
   sections: ReportSection[]
   risks: ReportItem[]
   nextSteps: ReportItem[]
@@ -88,6 +109,8 @@ export interface WeeklyReport {
 
 export interface EvidenceRef {
   id: string
+  key?: string
+  repo?: string
   hash: string
   shortHash: string
   subject: string
@@ -154,7 +177,22 @@ export interface ReportRecord {
   markdown: string
 }
 
+export type ArchiveFormat = 'html' | 'markdown'
+
+export interface SaveArchiveParams {
+  parent: string
+  title: string
+  format: ArchiveFormat
+  content: string
+}
+
+export interface SavedArchive {
+  relPath: string
+  id: string
+}
+
 export interface ScanParams {
+  paths?: string[]
   path: string
   since: string
   until: string
