@@ -1,6 +1,6 @@
 # WeekPane
 
-文溯（yebian）的独立周报插件：选择一个本地 Git 项目，扫描指定时间窗内所有本地/远端分支的提交，先审查证据，再用文溯当前配置的 AI 模型生成可核对的周报。
+文溯（yebian）的独立周报插件：选择一个或多个本地 Git 项目（最多 8 个），合并扫描指定时间窗内所有本地/远端分支的提交，先审查证据，再用文溯当前配置的 AI 模型生成两份产物：直接粘贴到公司周报网站的短版，以及留在本地笔记库备查的完整版。
 
 WeekPane 的界面和构建完全独立于文溯主仓库；但它是**宿主适配型插件**，运行还依赖文溯里的 `weekpane` RPC、统一的 `pane:` 面板协议和 `workbench` 面板上下文，不能只把前端站点装进任意网页里使用。宿主契约见 [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md)。
 
@@ -8,11 +8,12 @@ WeekPane 的界面和构建完全独立于文溯主仓库；但它是**宿主适
 
 - 时间预设：上周、本周、近 7 天、自定义。
 - 全分支扫描：本地分支 + 远端引用，保留每条提交的来源。
+- 多项目合并：原生目录选择器一次可多选最多 8 个仓库，扫描、证据、生成和历史记录合并为一份周报；也支持继续追加或移除，重复路径不会重复计数。
 - 噪声控制：作者筛选、排除 merge、排除机器人提交、生成前逐条排除。
 - 证据审查：按天/分支查看提交、文件、增删行和 `E1...En` 证据编号。
-- 结构化周报：本周重点、实际完成、风险与阻塞、下周计划、证据索引。
+- 双产物：公司周报短版按业务栏目分组，以“栏目 + 1、2、3”输出编号条目；完整版保留本周重点、风险、下周计划与证据索引。
 - 证据约束：完成事项和风险必须引用真实提交；无有效证据的模型条目会被丢弃，整份失败时回退本地草稿。
-- Markdown 预览、编辑、复制、下载。
+- 短版可直接编辑、复制整段；完整版可复制、下载 Markdown/HTML 笔记，或直接保存到笔记库的指定文件夹（宿主生成 front matter 和 id，同名自动加序号）。
 - 生成记录：宿主保存最近 20 份周报，包含完整扫描快照、筛选条件和手改 Markdown。
 
 ## 仓库定位
@@ -61,7 +62,7 @@ http://127.0.0.1:3943/?fixture
 npm run verify
 ```
 
-它会依次执行 TypeScript 检查、Vite 构建，并校验 manifest、`workbench` 上下文、`week.read` / `week.ai` 能力、权限、图标、构建产物引用和旧 `weekpane:` 协议残留。
+它会依次执行 TypeScript 检查、Vite 构建，并校验 manifest、`workbench` 上下文、`week.read` / `week.ai` / `week.archive` 能力、权限、图标、构建产物引用和旧 `weekpane:` 协议残留。
 
 ## 安装到文溯
 
@@ -81,6 +82,7 @@ npm run install:local
 
 - `git:read`：扫描本地 Git 仓库和提交证据
 - `ai:use`：调用文溯当前配置的模型
+- `notes:write:week`：把完整周报归档写入笔记库中已存在的文件夹
 
 也可以直接在文溯「插件」页点「从 ZIP 安装」，选择 Release 里的 `weekpane.workbench-<version>.zip`。宿主会校验并替换同名插件，保留启用状态与已授权权限。
 
@@ -100,7 +102,7 @@ ZIP 顶层必须是 `weekpane.workbench/`，不能多套一层目录；目录名
 - apiVersion：`2`
 - minAppVersion：`0.1.0`
 - panel context：`workbench`
-- panel capabilities：`week.read`、`week.ai`
+- panel capabilities：`week.read`、`week.ai`、`week.archive`
 - panel local：`index.html`
 
 文溯需要提供 `weekpane_rpc`、`weekpane_pick_repo`，并在 `src/lib/pluginCapabilities.ts` 中注册以下能力与方法：
@@ -109,9 +111,10 @@ ZIP 顶层必须是 `weekpane.workbench/`，不能多套一层目录；目录名
 week.read: listRecent, inspect, scan, pickRepo,
            listReports, loadReport, deleteReport, saveReportDraft
 week.ai:   generate
+week.archive: listFolders, saveArchive
 ```
 
-`week.read` 需要 `git:read`，`week.ai` 需要 `git:read` + `ai:use`。具体请求、权限和主题消息见 [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md)。
+`week.read` 需要 `git:read`，`week.ai` 需要 `git:read` + `ai:use`，`week.archive` 需要 `git:read` + `notes:write:week`。具体请求、权限和主题消息见 [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md)。
 
 ## 本地数据
 
@@ -121,13 +124,14 @@ week.ai:   generate
 %APPDATA%\com.yebian.notes\weekpane\reports.json
 ```
 
-最近项目保存在同目录的 `recent.json`。这些数据只在本机，不参与文溯同步。
+最近项目列表保存在同目录的 `recent.json`。这些数据只在本机，不参与文溯同步。
 
 ## 诚实边界
 
 - Git 提交不等于完整工作。测试是否通过、是否上线、验收结论和用户反馈必须在「补充说明」里人工提供。
 - 模型条目通过证据校验只代表引用的提交存在，不代表总结一定正确，仍需人读一遍。
-- 首版只支持单仓库；不做多仓库聚合、作者别名、Word/PDF 和团队协作。
+- 支持最多 8 个项目合并扫描；项目目前按加入顺序串行扫描，不做作者别名、Word/PDF 和团队协作。
+- 直接保存只写当前笔记库内已存在的文件夹；文件名自动去重，front matter 和 id 由宿主生成。下载按钮仍保留，用于把文件带到别的笔记库。
 - 周报历史只在本机，最多 20 份；没有云端归档。文溯插件页只检查 Release 版本，不会自动下载或安装。
 - 真实 AI 成稿取决于本机是否已配置可用的模型和 API Key。
 

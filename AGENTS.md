@@ -51,6 +51,6 @@ cargo test --locked --lib --no-default-features plugins::tests
 - 没有配置真实模型 Key 时，不要声称 AI 成稿端到端通过；`?fixture` 只验证界面。
 - 证据校验只代表引用提交存在，不代表总结正确。
 - 历史记录只在本机，最多 20 份，不参与文溯同步。
-- 首版单仓库，不做多仓库聚合、Word/PDF、团队协作。
+- 支持最多 8 个项目合并成一份周报；项目按加入顺序串行扫描，不做作者别名、Word/PDF、团队协作。
 
 交付验收按 `docs/ACCEPTANCE.md` 执行；没有跑过的项写“未验证”，不要写“应该可以”。
