@@ -26,7 +26,7 @@ assert(manifest.minAppVersion === '0.1.0', `plugin.json minAppVersion must be 0.
 assert(manifest.main === 'main.js', 'plugin.json main must be main.js')
 assert(fs.existsSync(path.join(pluginDir, 'main.js')), 'plugin/main.js is missing')
 assert(Array.isArray(manifest.permissions), 'plugin.json permissions must be an array')
-for (const permission of ['git:read', 'ai:use']) {
+for (const permission of ['git:read', 'ai:use', 'notes:write:week']) {
   assert(manifest.permissions.includes(permission), `plugin.json must declare ${permission}`)
 }
 assert(Array.isArray(manifest.panels) && manifest.panels.length === 1, 'plugin.json must declare one panel')
@@ -36,10 +36,11 @@ assert(panel.context === 'workbench', 'panel context must be workbench')
 assert(panel.local === 'index.html', 'panel local must be index.html')
 assert(
   Array.isArray(panel.capabilities) &&
-    panel.capabilities.length === 2 &&
+    panel.capabilities.length === 3 &&
     panel.capabilities.includes('week.read') &&
-    panel.capabilities.includes('week.ai'),
-  'panel capabilities must be week.read + week.ai',
+    panel.capabilities.includes('week.ai') &&
+    panel.capabilities.includes('week.archive'),
+  'panel capabilities must be week.read + week.ai + week.archive',
 )
 
 assert(fs.existsSync(path.join(siteDir, 'index.html')), 'site/index.html is missing; run npm run build first')
@@ -65,8 +66,8 @@ assert(
 )
 assert(bundles.includes('pane:rpc'), 'built bundle must speak the pane: protocol')
 assert(
-  bundles.includes('week.read') && bundles.includes('week.ai'),
-  'built bundle must reference both week.read and week.ai capabilities',
+  bundles.includes('week.read') && bundles.includes('week.ai') && bundles.includes('week.archive'),
+  'built bundle must reference week.read, week.ai and week.archive capabilities',
 )
 
 assert(manifest.icon === 'icon.svg', 'plugin.json icon must be icon.svg')

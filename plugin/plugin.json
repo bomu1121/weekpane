@@ -1,27 +1,27 @@
 {
   "id": "weekpane.workbench",
   "name": "WeekPane",
-  "version": "0.2.1",
+  "version": "0.3.2",
   "apiVersion": 2,
   "minAppVersion": "0.1.0",
-  "description": "把本地项目所有分支在指定时间窗内的 Git 提交整理成可核对的周报：先审查证据，再用文溯当前模型生成。",
+  "description": "把最多 8 个本地 Git 项目的提交合并整理成两份周报产物：直接粘贴到公司网站的短版，和留在笔记库备查的完整版。",
   "author": "yebian",
   "repository": "https://github.com/bomu1121/weekpane",
   "registry": "https://github.com/bomu1121/weekpane/releases/latest/download/registry.json",
   "license": "MIT",
   "icon": "icon.svg",
   "features": [
-    "指定本地 Git 项目，默认统计上周一到周日",
+    "一次添加 1–8 个本地 Git 项目，合并成一份周报，默认统计上周一到周日",
     "一次扫描全部分支与远端引用，保留提交来源",
     "生成前逐条审查/排除提交，证据索引可回查",
     "使用文溯当前模型生成，不把 API Key 交给插件",
-    "结构化周报：本周重点、实际完成、风险与下周计划",
-    "Markdown 预览、编辑、复制与导出",
+    "公司周报短版：按栏目输出编号条目，只保留已完成事项",
+    "完整版归档：Markdown 与带 格式/HTML 标签的 HTML 笔记，可直接保存到笔记库指定文件夹",
     "生成时显示阶段进度，可随时取消并真正停止模型请求",
     "生成记录保存在本机，可回看最近 20 份周报与手改稿"
   ],
   "main": "main.js",
-  "permissions": ["git:read", "ai:use"],
+  "permissions": ["git:read", "ai:use", "notes:write:week"],
   "panels": [
     {
       "id": "workbench",
@@ -31,7 +31,7 @@
       "width": 1480,
       "height": 940,
       "context": "workbench",
-      "capabilities": ["week.read", "week.ai"],
+      "capabilities": ["week.read", "week.ai", "week.archive"],
       "fields": []
     }
   ]

@@ -56,7 +56,8 @@ async function iframeTarget() {
   const targets = await send('Target.getTargets')
   return targets.targetInfos.find(
     (target) =>
-      target.url.includes('weekpane.workbench/site/index.html') &&
+      (target.url.includes('weekpane.workbench/site/index.html') ||
+        target.url.includes('127.0.0.1:3943')) &&
       (target.type === 'iframe' || target.type === 'page'),
   )
 }
@@ -84,11 +85,11 @@ const entry = await iframeSession()
 const state = await evaluate(
   `({
     hash: location.hash,
-    repo: document.querySelector('.repo-card-name')?.textContent || '',
-    path: document.querySelector('.repo-card-path')?.textContent || '',
+    repos: [...document.querySelectorAll('.repo-item-name')].map((item) => item.textContent?.trim() || ''),
+    path: document.querySelector('.repo-item-path')?.textContent || '',
     range: document.querySelector('.range-note')?.textContent?.trim() || '',
-    commits: document.querySelector('.evidence-count')?.textContent?.trim() || '',
-    report: document.querySelector('.paper-title h1')?.textContent || '',
+    commits: document.querySelector('.output-summary')?.textContent?.trim() || '',
+    report: document.querySelector('.archive-doc-head h1')?.textContent || document.querySelector('.brief-heading')?.textContent || '',
     body: document.body.innerText.slice(0, 2400)
   })`,
   entry.sessionId,
@@ -98,7 +99,11 @@ let box = null
 for (let attempt = 0; attempt < 20 && !box; attempt += 1) {
   const candidate = await evaluate(`(() => {
     const frame = [...document.querySelectorAll('iframe.plugin-panel-iframe')]
-      .find((item) => item.src.includes('weekpane.workbench/site/index.html'))
+      .find(
+        (item) =>
+          item.src.includes('weekpane.workbench/site/index.html') ||
+          item.src.includes('127.0.0.1:3943'),
+      )
     const rect = frame?.getBoundingClientRect()
     return rect && rect.width > 0 && rect.height > 0
       ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
