@@ -15,7 +15,9 @@ import { SetupPane } from './components/SetupPane'
 import { ReportPane } from './components/ReportPane'
 import { EvidencePane } from './components/EvidencePane'
 import { CalendarIcon, PanelIcon, RefreshIcon, SparkIcon } from './components/Icons'
+import { ConfirmDialog } from './components/ConfirmDialog'
 import { fixtureMode, rpc, signalPainted, startTransport } from './lib/transport'
+import { copyText } from './lib/clipboard'
 import { localDate, rangeLabel, resolveRange } from './lib/dates'
 import { renderBriefBody, renderHtmlNote, renderMarkdown } from './lib/report'
 import { commitKey } from './lib/commits'
@@ -36,6 +38,7 @@ export function App() {
   const initial = defaultCustom()
   const [recent, setRecent] = useState<RecentRepo[]>([])
   const [reports, setReports] = useState<ReportSummary[]>([])
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null)
   const [repos, setRepos] = useState<RepoInfo[]>([])
   const [preset, setPreset] = useState<RangePreset>('last-week')
   const [customSince, setCustomSince] = useState(initial.since)
@@ -309,20 +312,18 @@ export function App() {
 
   async function copyMarkdown(): Promise<void> {
     if (!markdown) return
-    try {
-      await navigator.clipboard.writeText(markdown)
+    if (await copyText(markdown)) {
       flash('Markdown 已复制')
-    } catch {
+    } else {
       setError('剪贴板不可用，请进入编辑模式手动复制')
     }
   }
 
   async function copyBrief(): Promise<void> {
     if (!result || !briefBody.trim()) return
-    try {
-      await navigator.clipboard.writeText(briefBody.trim())
+    if (await copyText(briefBody.trim())) {
       flash('公司周报已复制，可直接粘贴')
-    } catch {
+    } else {
       setError('剪贴板不可用，请手动选择文本复制')
     }
   }
@@ -492,16 +493,23 @@ export function App() {
     }
   }
 
-  async function removeReport(id: string): Promise<void> {
-    if (!window.confirm('删除这条生成记录？当前页面里的正文不会被清空。')) return
+  function requestRemoveReport(id: string): void {
+    const report = reports.find((item) => item.id === id)
+    setPendingDelete({ id, title: report?.title || report?.repoName || '这条生成记录' })
+  }
+
+  async function removeReport(): Promise<void> {
+    const target = pendingDelete
+    if (!target) return
+    setPendingDelete(null)
     try {
-      const removed = await rpc.deleteReport(id)
+      const removed = await rpc.deleteReport(target.id)
       if (!removed) {
         flash('记录已经不存在')
         return
       }
-      setReports((current) => current.filter((item) => item.id !== id))
-      if (activeReportId === id) setActiveReportId('')
+      setReports((current) => current.filter((item) => item.id !== target.id))
+      if (activeReportId === target.id) setActiveReportId('')
       flash('生成记录已删除')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -655,7 +663,7 @@ export function App() {
           onRecent={(path) => void inspectAndScan(path, true)}
           onRemoveRepo={removeRepo}
           onOpenReport={(id) => void openReport(id)}
-          onDeleteReport={(id) => void removeReport(id)}
+          onDeleteReport={requestRemoveReport}
           onPreset={choosePreset}
           onCustomSince={setCustomSince}
           onCustomUntil={setCustomUntil}
@@ -713,6 +721,21 @@ export function App() {
           </>
         )}
       </div>
+
+      <ConfirmDialog
+        request={
+          pendingDelete
+            ? {
+                title: `删除「${pendingDelete.title}」的生成记录？`,
+                detail: '当前页面里的正文不会被清空；已归档到笔记库的文件也不受影响。',
+                confirmLabel: '删除记录',
+                tone: 'danger',
+              }
+            : null
+        }
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void removeReport()}
+      />
     </div>
   )
 }
