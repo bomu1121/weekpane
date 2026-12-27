@@ -1,7 +1,7 @@
 {
   "id": "weekpane.workbench",
   "name": "WeekPane",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "apiVersion": 2,
   "minAppVersion": "0.1.0",
   "description": "把最多 8 个本地 Git 项目的提交合并整理成两份周报产物：直接粘贴到公司网站的短版，和留在笔记库备查的完整版。",

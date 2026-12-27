@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3 - 2026-12-23
+
+- Replace the native `confirm()` with an in-panel confirmation dialog that traps focus and cancels on Esc.
+- Fall back to `execCommand('copy')` when the async clipboard API is unavailable, preserving focus on the copy button.
+
 ## 0.3.2 - 2026-12-11
 
 - The native project picker now uses multi-folder selection: one action can add several Git projects and immediately scan them into one evidence set.
