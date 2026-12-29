@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 - 2026-12-23
+
+- Add daily reports: pick a day (with or without Git projects), combine the day's commits with required manual notes such as meeting requirements, legacy problems and proposed solutions, and save the result.
+- Treat every non-empty line in 「必须包含」 as a required point. The host validates `sourceRefs` (`M1...`) and appends any point the model leaves out to both the full report and the short brief, so manual information cannot be silently dropped.
+- Add weekly integration of daily reports: daily reports inside the selected period are listed, selected by default, and can be toggled individually for weekly generation. The host reads the current edited daily Markdown, validates `D1...` references, and fills missing daily points.
+- Replace the 20-record `reports.json` list with a per-file report library under `weekpane/library/`; legacy records in `reports.json` migrate automatically into `library/` and the old file is kept as `reports.legacy.json`.
+- Add a report-library workspace with all/weekly/daily filters, folder and keyword filtering, sorting, pinning, editable title/folder/tags, safe Markdown preview, and Markdown autosave through `updateReportMeta` / `saveReportDraft`.
+- Persist the editable company brief (`briefBody`) alongside the full Markdown draft; old records without it derive the brief from validated sections.
+- Daily exports to the vault are tagged `日报` instead of `周报`; HTML note frontmatter, unique naming and the 512 KiB limit stay host-owned.
+- Replace the setup-rail/report-pane split with a node canvas workflow: `01 输入范围` → `02 内容补充` → `03 生成` → `04 产物` on a dot-grid stage, connected by SVG bezier wires measured from live node rectangles. The left flow rail compresses to a 60 px icon track, turns into a top step bar under 760 px, and each step scrolls the canvas to its node. During generation all three wires animate, the generator and output nodes enter a running state, and the generator shows inline progress; the topbar keeps only evidence/rescan actions, with the single generate button inside node 03. The report library keeps its compact list/detail layout, and the topbar keeps the 周报 / 日报 / 报告库 tabs.
+- Fix the custom weekly range fields overflowing node 01: the start/end date inputs now stack in two labelled rows inside the narrow source node, so Chrome's intrinsic date-input width can no longer push the second input past the card into node 02 or the gap between nodes.
+- Remove 「明日计划」 from daily reports: the daily prompt/schema no longer asks for `nextSteps` or plan sections, the host clears `nextSteps` and plan-headed sections from daily results, daily fallbacks only contain completed work, meetings/requirements/solutions and risks, and daily Markdown/HTML exports omit the plan section. Existing daily library records are sanitized when loaded or saved, and their legacy `## 明日计划` section is ignored when merging into a weekly report. Weekly reports keep their 「下周计划」.
+- Replace ad-hoc typography with a fixed 7-step type scale (`12/13/14/16/20/24/32px`): UI copy uses sans-serif, report titles/lede use serif, metadata is never below `12px`, and all non-zero letter spacing is removed.
+- Add a prominent 「一键复制」 action to the daily document and full weekly archive output toolbar. It copies paste-ready plain text (title, summary, sections, risks/next-week plan and numbered items) without Markdown syntax, metadata bullets, evidence markers or the evidence index; edits in the Markdown source are reflected immediately. The company brief keeps its dedicated 「复制整段」 action.
+
 ## 0.3.3 - 2026-12-23
 
 - Replace the native `confirm()` with an in-panel confirmation dialog that traps focus and cancels on Esc.

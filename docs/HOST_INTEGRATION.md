@@ -78,8 +78,9 @@ Theme tokens are the host shell variables copied by `PluginPanelHost.vue`: `--bl
 | `week.read` | `listReports` | `git:read` | List saved report summaries |
 | `week.read` | `loadReport` | `git:read` | Restore one full report record |
 | `week.read` | `deleteReport` | `git:read` | Delete one saved report |
-| `week.read` | `saveReportDraft` | `git:read` | Persist the edited Markdown draft for one report |
-| `week.ai` | `generate` | `git:read` + `ai:use` | Re-scan real commits, build evidence, call the configured model |
+| `week.read` | `saveReportDraft` | `git:read` | Persist edited Markdown and/or the company brief draft (`markdown?`, `briefBody?`) |
+| `week.read` | `updateReportMeta` | `git:read` | Update title, folder, tags and pinned state in the report library |
+| `week.ai` | `generate` | `git:read` + `ai:use` | Scan commits, read required points and selected daily reports, call the configured model |
 | `week.archive` | `listFolders` | `git:read` + `notes:write:week` | Return note folders inside the current vault |
 | `week.archive` | `saveArchive` | `git:read` + `notes:write:week` | Write one generated archive into a selected vault folder |
 
@@ -98,8 +99,9 @@ Important boundaries:
 - `refs/stash` must not be included.
 - The maximum is 8 selected projects, 6,000 commits and 16 MiB of Git output per repository.
 - The model prompt receives repository name and commit evidence, not the absolute worktree path.
-- Every model item that claims completion or risk must reference a valid `E1...En` evidence id.
-- Invalid items are dropped. If no valid section remains, the host returns a local evidence draft and a warning.
+- Every model item that claims completion or risk must reference a valid `E1...En` evidence id or a valid required-source id (`M1...` for manual points, `D1...` for points extracted from selected daily reports).
+- Manual points come from non-empty lines in `extraContext` and are independent of Git evidence. The host deterministically appends any uncovered `M` / `D` point to both `sections` and `briefGroups`, so the mandatory information is preserved even when the model omits its `sourceRefs`.
+- Invalid or unsourced items are dropped. If no valid section remains, the host returns a conservative draft that merges Git evidence and all required points, with a warning.
 
 ### Multi-project request and response
 
@@ -117,14 +119,28 @@ repoPath: string
 
 `EvidenceRef` carries `key`, `repo` and `hash`. The model still sees `E1...En`; the host maps each id back to the composite key. `excluded` accepts either a legacy hash or the composite key so old history remains usable.
 
+### Daily and weekly-union request fields
+
+`generate` additionally accepts:
+
+```ts
+{
+  kind?: 'weekly' | 'daily'          // omitted/legacy = weekly
+  reportDate?: string                // YYYY-MM-DD for daily
+  dailyIds?: string[]                // weekly: saved daily reports to merge
+}
+```
+
+For a daily report, `reportDate` normalizes the scan window to that local day. A daily report may omit Git paths when `extraContext` contains at least one required point; the host writes an empty scan snapshot named `手动记录`. For a weekly report, `dailyIds` loads the stored daily records (maximum 31), rejects IDs that are missing or not daily reports, extracts bullet points from each daily's current Markdown (falling back to structured items when no Markdown exists), and injects them as `D1...` required points plus a bounded digest. Daily reports can be reopened and edited in the library before regenerating the weekly report.
+
 ## Generate result contract
 
 `GenerateResult.report` carries both output shapes:
 
-- `briefGroups`: 1-4 business columns (for example `算力后台` and `算力前台`), each with 1-8 short completed items. Every item keeps its own `evidenceIds`; items without valid evidence are dropped exactly like `sections`. The host flattens the groups into `brief` for compatibility.
-- `brief`: legacy flat company-report items (maximum 12). The host derives it from `briefGroups`; when `briefGroups` is absent, it derives groups from `brief` and then from validated `sections`.
-- `sections` / `risks` / `nextSteps`: the full archive. `sections` must be non-empty after evidence validation or generation falls back to the local draft.
-- Older history records may contain neither `briefGroups` nor `brief`; the panel then derives them from the validated sections.
+- `briefGroups`: 1-4 business columns (for example `算力后台` and `算力前台`), each with short completed items. Items carry `evidenceIds` for Git evidence and/or `sourceRefs` (`M1...`, `D1...`) for manual or daily-merged material; items with neither are dropped.
+- `brief`: compatibility mirror derived from `briefGroups`; legacy records without groups fall back to `brief` and then validated `sections`.
+- `sections` / `risks` / `nextSteps`: the full archive. `sections` must be non-empty after evidence validation or generation falls back to the local draft. `nextSteps`（下周计划）is weekly-only: daily prompts omit it, the host clears daily `nextSteps` and plan-headed sections after parsing/fallback, and legacy daily records have `## 明日计划` stripped when loaded, saved or merged into a weekly report.
+- Any required point not covered by the model is appended under a deterministic heading (`会议、需求与方案` / `会议、决策与补充` / `日报整合`) with `sourceRefs`. Older history records may contain neither `briefGroups` nor `brief`; the panel derives them from validated sections.
 
 The plugin renders `briefGroups` as multiple `栏目` blocks with `1、2、3` numbering inside each block. The textarea contains the complete copy-ready text, so the user can rename columns or edit items without a second merge step. The full archive renders as Markdown or as a `.md` HTML note with frontmatter `tags: [格式/HTML]`. Saving sends `parent`, `title`, `format` and the generated body; the host owns frontmatter, id, file naming and writes only inside the current vault.
 
@@ -133,13 +149,13 @@ The plugin renders `briefGroups` as multiple `栏目` blocks with `1、2、3` nu
 `saveArchive` accepts:
 
 ```ts
-{ parent: string, title: string, format: 'html' | 'markdown', content: string }
+{ parent: string, title: string, format: 'html' | 'markdown', kind?: 'weekly' | 'daily', content: string }
 ```
 
 The host must:
 
 - resolve `parent` relative to the current vault and require an existing note folder; an empty string means the vault root;
-- strip any caller frontmatter, generate `id` / `标题` / `创建日期`, and add `格式/HTML` + `周报` tags for HTML or `周报` for Markdown;
+- strip any caller frontmatter, generate `id` / `标题` / `创建日期`, and add `格式/HTML` + `日报`/`周报` tags for HTML or `日报`/`周报` for Markdown according to `kind`;
 - reject bodies over 512 KiB, empty bodies, and HTML that does not contain an `<html` document;
 - create a new `.md` file with a unique name (` 2`, ` 3`, …), never overwrite an existing note;
 - run the incremental index update before returning `{ relPath, id }`.
@@ -149,23 +165,28 @@ The host must:
 The host writes:
 
 ```text
-%APPDATA%\com.yebian.notes\weekpane\reports.json
+%APPDATA%\com.yebian.notes\weekpane\library\<report-id>.json
 ```
+
+On first open after upgrading from ≤0.3.2, records in `reports.json` are migrated into `library/` one file per report; the old file is retained as `reports.legacy.json`.
 
 One record contains:
 
 - id, createdAt, updatedAt, title
 - selected project paths/names and scan window (`scan.repos` is authoritative; `repoPath` / `repoName` remain the first project for old records)
 - author, merge/bot filters, tone, extra context
+- kind (`weekly` / `daily`), report date for dailies, and `dailyIds` merged into a weekly report
+- library organization: `folder` (default `待整理`), `tags`, `pinned`
 - excluded commit hashes or `repoPath::hash` keys
 - full `ScanResult`
 - full `GenerateResult`
-- edited Markdown draft
+- edited Markdown draft and optional `briefBody` company-brief draft
 
 Limits:
 
-- 20 most recent reports
 - 2,000,000 characters per Markdown draft
+- report library is not truncated to 20 records; files are listed/sorted dynamically
+- selected daily reports per weekly generation: 31
 
 History is local-only and is not synchronized by Wensu. `recent.json` in the same directory remains a separate recent-repository list.
 
