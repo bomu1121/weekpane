@@ -1,6 +1,6 @@
 {
   "name": "weekpane",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "WeekPane: a git evidence weekly report workbench plugin for Wensu",
