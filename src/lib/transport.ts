@@ -15,6 +15,7 @@ import type {
   SavedArchive,
   ScanParams,
   ScanResult,
+  UpdateReportMetaParams,
 } from '../types'
 
 export type RpcMethod =
@@ -28,6 +29,7 @@ export type RpcMethod =
   | 'loadReport'
   | 'deleteReport'
   | 'saveReportDraft'
+  | 'updateReportMeta'
   | 'listFolders'
   | 'saveArchive'
 
@@ -112,7 +114,10 @@ export const rpc = {
   listReports: () => call<ReportSummary[]>('listReports', {}),
   loadReport: (id: string) => call<ReportRecord>('loadReport', { id }),
   deleteReport: (id: string) => call<boolean>('deleteReport', { id }),
-  saveReportDraft: (id: string, markdown: string) => call<ReportSummary>('saveReportDraft', { id, markdown }),
+  saveReportDraft: (id: string, markdown: string, briefBody?: string) =>
+    call<ReportSummary>('saveReportDraft', { id, markdown, ...(briefBody !== undefined ? { briefBody } : {}) }),
+  updateReportMeta: (params: UpdateReportMetaParams) =>
+    call<ReportSummary>('updateReportMeta', { ...params }),
   listFolders: () => call<string[]>('listFolders', {}),
   saveArchive: (params: SaveArchiveParams) => call<SavedArchive>('saveArchive', { ...params }),
 }

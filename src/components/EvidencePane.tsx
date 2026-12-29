@@ -73,13 +73,13 @@ export function EvidencePane(props: Props) {
   return (
     <aside class="evidence-pane">
       <header class="evidence-head">
-        <div>
-          <div class="section-label">提交证据</div>
+        <div class="evidence-head-copy">
+          <div class="evidence-kicker">提交证据</div>
           <div class="evidence-count">
             <b>{selected}</b> / {props.scan.commits.length} 条纳入
           </div>
         </div>
-        <button type="button" class="icon-btn is-close" title="收起证据栏" onClick={props.onClose}>
+        <button type="button" class="quiet-icon" title="收起证据栏" aria-label="收起证据栏" onClick={props.onClose}>
           <XIcon size={15} />
         </button>
       </header>

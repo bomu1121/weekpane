@@ -69,3 +69,18 @@ export const PanelIcon = (props: Props) => (
 export const ClockIcon = (props: Props) => (
   <Svg {...props}><circle cx="12" cy="12" r="8" /><path d="M12 8v5l3 2" /></Svg>
 )
+export const BookIcon = (props: Props) => (
+  <Svg {...props}><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" /><path d="M4 19.5V5.5M8 7h8M8 11h6" /></Svg>
+)
+export const PinIcon = (props: Props) => (
+  <Svg {...props}><path d="m9 3 6 6-2 2 3 3-2 2-3-3-3 5-1-1 5-3-3-3 2-2-6-6z" /></Svg>
+)
+export const TrashIcon = (props: Props) => (
+  <Svg {...props}><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></Svg>
+)
+export const TagIcon = (props: Props) => (
+  <Svg {...props}><path d="M3 12V4h8l9 9-8 8z" /><circle cx="7.5" cy="8.5" r="1.2" /></Svg>
+)
+export const ArrowLeftIcon = (props: Props) => (
+  <Svg {...props}><path d="M19 12H5M11 6l-6 6 6 6" /></Svg>
+)

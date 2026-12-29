@@ -25,6 +25,14 @@ assert(manifest.apiVersion === 2, 'plugin.json apiVersion must be 2')
 assert(manifest.minAppVersion === '0.1.0', `plugin.json minAppVersion must be 0.1.0, got ${manifest.minAppVersion}`)
 assert(manifest.main === 'main.js', 'plugin.json main must be main.js')
 assert(fs.existsSync(path.join(pluginDir, 'main.js')), 'plugin/main.js is missing')
+assert(
+  !manifest.features || (Array.isArray(manifest.features) && manifest.features.length <= 8),
+  'plugin.json features must be an array with at most 8 entries',
+)
+for (const feature of manifest.features || []) {
+  assert(typeof feature === 'string' && feature.trim().length > 0, 'plugin.json features must be non-empty strings')
+  assert(feature.length <= 120, `plugin.json feature exceeds 120 chars: ${feature}`)
+}
 assert(Array.isArray(manifest.permissions), 'plugin.json permissions must be an array')
 for (const permission of ['git:read', 'ai:use', 'notes:write:week']) {
   assert(manifest.permissions.includes(permission), `plugin.json must declare ${permission}`)

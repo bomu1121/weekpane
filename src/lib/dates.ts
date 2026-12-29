@@ -47,6 +47,12 @@ export function resolveRange(preset: RangePreset, customSince: string, customUnt
   return { since: isoWithOffset(new Date(today.getTime() - 6 * DAY_MS), false), until: isoWithOffset(today, true) }
 }
 
+export function resolveDayRange(dateText: string, now = new Date()): DateRange {
+  const parsed = dateText ? new Date(`${dateText}T00:00:00`) : startOfDay(now)
+  const day = Number.isNaN(parsed.getTime()) ? startOfDay(now) : parsed
+  return { since: isoWithOffset(day, false), until: isoWithOffset(day, true) }
+}
+
 export function rangeDates(range: DateRange): Date[] {
   const start = new Date(range.since)
   const end = new Date(range.until)
@@ -81,6 +87,14 @@ export function dayLabel(key: string): string {
   const date = new Date(`${key}T00:00:00`)
   const names = ['日', '一', '二', '三', '四', '五', '六']
   return `${date.getMonth() + 1}/${date.getDate()} 周${names[date.getDay()]}`
+}
+
+export function fullDayLabel(key: string): string {
+  if (!key) return ''
+  const date = new Date(`${key}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return key
+  const names = ['日', '一', '二', '三', '四', '五', '六']
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 周${names[date.getDay()]}`
 }
 
 export function timeLabel(iso: string): string {

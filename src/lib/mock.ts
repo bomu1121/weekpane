@@ -1,7 +1,24 @@
-import type { CommitEvidence, GenerateResult, ReportRecord, ReportSummary, RepoInfo, ScanResult } from '../types'
+import type {
+  CommitEvidence,
+  GenerateResult,
+  ReportKind,
+  ReportRecord,
+  ReportSummary,
+  RepoInfo,
+  ScanResult,
+} from '../types'
 
 const iso = (day: number, hour: number, minute: number) =>
   `2026-12-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+08:00`
+
+const fixtureDailyDate = (() => {
+  const now = new Date()
+  const mondayOffset = (now.getDay() + 6) % 7
+  const date = new Date(now)
+  date.setDate(now.getDate() - mondayOffset - 5)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+})()
 
 const commits: CommitEvidence[] = [
   {
@@ -312,24 +329,209 @@ const generated: GenerateResult = {
   savedAt: 1796587200,
 }
 
-const historySummary: ReportSummary = {
+const dailyScan: ScanResult = {
+  ...scanResult,
+  since: `${fixtureDailyDate}T00:00:00+08:00`,
+  until: `${fixtureDailyDate}T23:59:59+08:00`,
+  commits: commits.slice(3, 7),
+  authors: [{ name: 'Lin', email: 'lin@example.com', commits: 4 }],
+  additions: 339,
+  deletions: 52,
+  activeDays: ['2026-12-06'],
+  total: 4,
+  scannedBranches: 3,
+}
+
+const dailyGenerated: GenerateResult = {
+  report: {
+    title: `${fixtureDailyDate} 工作日报`,
+    summary: '完成插件宿主权限与周报扫描收口，并确认日报归档和非代码补充需求。',
+    briefGroups: [
+      {
+        heading: '今日完成',
+        items: [
+          { summary: '插件宿主增加周报工作台上下文与 AI 使用权限', evidenceIds: ['E1', 'E2'] },
+          { summary: 'WeekPane 完成全分支时间窗扫描并校验提交证据', evidenceIds: ['E3', 'E4'] },
+        ],
+      },
+      {
+        heading: '会议与方案',
+        items: [
+          { summary: '开会确认日报必须支持会议需求与遗留方案', evidenceIds: [], sourceRefs: ['M1'] },
+          { summary: '遗留的索引冲突采用按时间分片方案', evidenceIds: [], sourceRefs: ['M2'] },
+        ],
+      },
+    ],
+    sections: [
+      {
+        heading: '今日完成',
+        items: [
+          { summary: '插件宿主增加周报工作台上下文与 AI 使用权限', evidenceIds: ['E1', 'E2'] },
+          { summary: 'WeekPane 完成全分支时间窗扫描并校验提交证据', evidenceIds: ['E3', 'E4'] },
+        ],
+      },
+      {
+        heading: '会议、需求与方案',
+        items: [
+          { summary: '开会确认日报必须支持会议需求与遗留方案', evidenceIds: [], sourceRefs: ['M1'] },
+          { summary: '遗留的索引冲突采用按时间分片方案', evidenceIds: [], sourceRefs: ['M2'] },
+        ],
+      },
+    ],
+    risks: [
+      { summary: '真实模型验收仍需本机配置可用模型', evidenceIds: [], sourceRefs: ['M2'] },
+    ],
+    nextSteps: [],
+  },
+  evidence: [
+    { id: 'E1', hash: '3a4b5c6d7e8f90123456789012345678901234', shortHash: '3a4b5c6', subject: 'feat(plugin): add weekly report permission and workbench context', source: 'feat/native-production-facts-ui', iso: iso(2, 9, 6) },
+    { id: 'E2', hash: '4b5c6d7e8f9012345678901234567890123456', shortHash: '4b5c6d7', subject: 'chore: refresh headless screenshots for workbench shell', source: 'main', iso: iso(6, 9, 42) },
+  ],
+  engine: 'ai',
+  warning: '',
+  provider: 'deepseek',
+  model: 'deepseek-v4-pro',
+  usage: { promptTokens: 6200, completionTokens: 480, estimatedCost: 0.0168, currency: 'CNY', priced: true },
+  historyId: 'wr-daily-fixture',
+  savedAt: 1796601600,
+}
+
+const weeklyRaw: ReportRecord = {
   id: 'wr-fixture',
   createdAt: 1796587200,
   updatedAt: 1796587200,
   title: generated.report.title,
-  repoName: repo.name,
   repoPath: repo.path,
+  repoName: repo.name,
   since: scanResult.since,
   until: scanResult.until,
-  commits: generated.evidence.length,
-  totalCommits: scanResult.commits.length,
-  engine: generated.engine,
-  provider: generated.provider,
-  model: generated.model,
-  estimatedCost: generated.usage.estimatedCost,
-  currency: generated.usage.currency,
-  hasMarkdown: true,
+  author: repo.author,
+  excludeMerges: false,
+  excludeBots: true,
+  tone: 'standard',
+  extraContext: '和产品确认周报需要保留会议结论',
+  excluded: [],
+  scan: scanResult,
+  result: generated,
+  markdown: '',
+  briefBody: '',
+  kind: 'weekly',
+  reportDate: '',
+  dailyIds: ['wr-daily-fixture'],
+  folder: '待整理',
+  tags: ['算力', '插件'],
+  pinned: true,
 }
+
+const dailyRaw: ReportRecord = {
+  id: 'wr-daily-fixture',
+  createdAt: 1796601600,
+  updatedAt: 1796605200,
+  title: dailyGenerated.report.title,
+  repoPath: repo.path,
+  repoName: repo.name,
+  since: dailyScan.since,
+  until: dailyScan.until,
+  author: repo.author,
+  excludeMerges: false,
+  excludeBots: true,
+  tone: 'standard',
+  extraContext: '开会确认日报必须支持会议需求与遗留方案\n遗留的索引冲突采用按时间分片方案',
+  excluded: [],
+  scan: dailyScan,
+  result: dailyGenerated,
+  markdown: '',
+  briefBody: '',
+  kind: 'daily',
+  reportDate: fixtureDailyDate,
+  dailyIds: [],
+  folder: '待整理',
+  tags: ['日报', '方案'],
+  pinned: false,
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function summaryOf(record: ReportRecord): ReportSummary {
+  const kind = (record.kind === 'daily' ? 'daily' : 'weekly') as ReportKind
+  return {
+    id: record.id,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    title: record.title,
+    repoName: record.repoName,
+    repoPath: record.repoPath,
+    since: record.since,
+    until: record.until,
+    commits: record.result.evidence.length,
+    totalCommits: record.scan.commits.length,
+    engine: record.result.engine,
+    provider: record.result.provider,
+    model: record.result.model,
+    estimatedCost: record.result.usage.estimatedCost,
+    currency: record.result.usage.currency,
+    hasMarkdown: Boolean(record.markdown.trim()),
+    kind,
+    reportDate: record.reportDate || '',
+    dailyIds: record.dailyIds || [],
+    folder: record.folder || '待整理',
+    tags: record.tags || [],
+    pinned: Boolean(record.pinned),
+    excerpt: record.result.report.summary.slice(0, 140),
+  }
+}
+
+function seedRecord(record: ReportRecord): ReportRecord {
+  const kind = (record.kind === 'daily' ? 'daily' : 'weekly') as ReportKind
+  const date = record.reportDate || record.scan.since.slice(0, 10)
+  const next = clone(record)
+  next.kind = kind
+  next.reportDate = date
+  next.markdown = next.markdown || renderMockMarkdown(next)
+  return next
+}
+
+function renderMockMarkdown(record: ReportRecord): string {
+  const report = record.result.report
+  const isDaily = record.kind === 'daily'
+  const lines = [
+    `# ${record.title}`,
+    '',
+    isDaily ? `- 日期：${record.reportDate}` : `- 统计周期：${record.since.slice(0, 10)} → ${record.until.slice(0, 10)}`,
+    `- 项目：${record.repoName}`,
+    `- 生成：${record.result.provider} / ${record.result.model}`,
+    '',
+  ]
+  if (report.summary) lines.push(`> ${report.summary}`, '')
+  for (const section of report.sections) {
+    lines.push(`## ${section.heading}`, '')
+    for (const item of section.items) {
+      const refs = [...item.evidenceIds, ...(item.sourceRefs || []).map((id) => id.startsWith('M') ? '补充' : '日报')]
+      lines.push(`- ${item.summary}${refs.length ? `（${refs.join('、')}）` : ''}`)
+    }
+    lines.push('')
+  }
+  if (report.risks.length) {
+    lines.push('## 风险与阻塞', '')
+    for (const item of report.risks) lines.push(`- ${item.summary}`)
+    lines.push('')
+  }
+  if (!isDaily && report.nextSteps.length) {
+    lines.push('## 下周计划', '')
+    for (const item of report.nextSteps) lines.push(`- ${item.summary}`)
+    lines.push('')
+  }
+  return lines.join('\n').trim()
+}
+
+const records = new Map<string, ReportRecord>(
+  [weeklyRaw, dailyRaw].map((record) => {
+    const seeded = seedRecord(record)
+    return [seeded.id, seeded]
+  }),
+)
 
 function delay<T>(value: T): Promise<T> {
   return new Promise((resolve) => window.setTimeout(() => resolve(value), 240))
@@ -346,29 +548,142 @@ export function call(method: string, params: Record<string, unknown>): Promise<u
     const filtered = author
       ? commits.filter((commit) => commit.author.toLowerCase().includes(author) || commit.email.toLowerCase().includes(author))
       : commits
-    return delay({ ...scanResult, commits: filtered, total: filtered.length })
+    return delay({
+      ...scanResult,
+      since: typeof params.since === 'string' && params.since ? params.since : scanResult.since,
+      until: typeof params.until === 'string' && params.until ? params.until : scanResult.until,
+      commits: filtered,
+      total: filtered.length,
+    })
   }
-  if (method === 'generate') return delay(generated)
-  if (method === 'listReports') return delay([historySummary])
-  if (method === 'loadReport') {
+  if (method === 'generate') {
+    const kind: ReportKind = params.kind === 'daily' ? 'daily' : 'weekly'
+    const reportDate = typeof params.reportDate === 'string' && params.reportDate
+      ? params.reportDate
+      : fixtureDailyDate
+    const extraLines = typeof params.extraContext === 'string'
+      ? params.extraContext.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      : []
+    const dailyIds = Array.isArray(params.dailyIds)
+      ? params.dailyIds.filter((item): item is string => typeof item === 'string')
+      : []
+    const base = clone(kind === 'daily' ? dailyGenerated : generated)
+    const id = kind === 'daily' ? 'wr-daily-fixture' : 'wr-fixture'
+    const savedAt = Math.floor(Date.now() / 1000)
+    base.historyId = id
+    base.savedAt = savedAt
+    if (kind === 'daily') base.report.title = `${reportDate} 工作日报`
+    if (extraLines.length) {
+      const withoutManual = (items: GenerateResult['report']['sections'][number]['items']) =>
+        items.filter((item) => !(item.sourceRefs || []).some((ref) => ref.startsWith('M')))
+      base.report.briefGroups = (base.report.briefGroups || [])
+        .map((group) => ({ ...group, items: withoutManual(group.items) }))
+        .filter((group) => group.items.length > 0)
+      base.report.sections = base.report.sections
+        .map((section) => ({ ...section, items: withoutManual(section.items) }))
+        .filter((section) => section.items.length > 0)
+      const sectionHeading = kind === 'daily' ? '会议、需求与方案' : '会议、决策与补充'
+      const briefHeading = '会议与方案'
+      const items = extraLines.map((summary, index) => ({
+        summary,
+        evidenceIds: [],
+        sourceRefs: [`M${index + 1}`],
+      }))
+      const existingSection = base.report.sections.find((item) => item.heading === sectionHeading)
+      if (existingSection) existingSection.items.push(...items)
+      else base.report.sections.push({ heading: sectionHeading, items })
+      const existingBrief = (base.report.briefGroups || []).find((item) => item.heading === briefHeading)
+      if (existingBrief) existingBrief.items.push(...items)
+      else base.report.briefGroups = [...(base.report.briefGroups || []), { heading: briefHeading, items }]
+    }
+    if (kind === 'weekly' && dailyIds.length) {
+      const dailyItem = {
+        summary: `已并入 ${dailyIds.length} 份日报（fixture 预览）`,
+        evidenceIds: [],
+        sourceRefs: ['D1'],
+      }
+      base.report.sections.push({
+        heading: '日报整合',
+        items: [dailyItem],
+      })
+      base.report.briefGroups = [
+        ...(base.report.briefGroups || []),
+        { heading: '日报补充', items: [dailyItem] },
+      ]
+    }
+    const scanForResult = kind === 'daily'
+      ? {
+          ...dailyScan,
+          since: `${reportDate}T00:00:00+08:00`,
+          until: `${reportDate}T23:59:59+08:00`,
+        }
+      : scanResult
     const record: ReportRecord = {
-      ...historySummary,
+      id,
+      createdAt: savedAt,
+      updatedAt: savedAt,
+      title: base.report.title,
+      repoPath: repo.path,
+      repoName: repo.name,
+      since: scanForResult.since,
+      until: scanForResult.until,
       author: repo.author,
       excludeMerges: false,
       excludeBots: true,
       tone: 'standard',
-      extraContext: '',
+      extraContext: extraLines.join('\n'),
       excluded: [],
-      scan: scanResult,
-      result: generated,
+      scan: scanForResult,
+      result: base,
       markdown: '',
+      briefBody: '',
+      kind,
+      reportDate: kind === 'daily' ? reportDate : '',
+      dailyIds: kind === 'weekly' ? dailyIds : [],
+      folder: '待整理',
+      tags: [],
+      pinned: false,
     }
-    return delay(record)
+    records.set(id, record)
+    return delay(base)
+  }
+  if (method === 'listReports') {
+    return delay([...records.values()].map(summaryOf).sort((left, right) =>
+      Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) || right.updatedAt - left.updatedAt))
+  }
+  if (method === 'loadReport') {
+    const id = typeof params.id === 'string' ? params.id : ''
+    const record = records.get(id)
+    if (!record) return Promise.reject(new Error('这条报告记录不存在或已被删除'))
+    return delay(clone(record))
   }
   if (method === 'saveReportDraft') {
-    return delay({ ...historySummary, updatedAt: Math.floor(Date.now() / 1000), hasMarkdown: true })
+    const id = typeof params.id === 'string' ? params.id : ''
+    const record = records.get(id)
+    if (!record) return Promise.reject(new Error('这条报告记录不存在或已被删除'))
+    if (typeof params.markdown === 'string') record.markdown = params.markdown
+    if (typeof params.briefBody === 'string') record.briefBody = params.briefBody
+    record.updatedAt = Math.floor(Date.now() / 1000)
+    record.result.savedAt = record.updatedAt
+    return delay(summaryOf(record))
   }
-  if (method === 'deleteReport') return delay(true)
+  if (method === 'updateReportMeta') {
+    const id = typeof params.id === 'string' ? params.id : ''
+    const record = records.get(id)
+    if (!record) return Promise.reject(new Error('这条报告记录不存在或已被删除'))
+    if (typeof params.title === 'string' && params.title.trim()) record.title = params.title.trim()
+    if (typeof params.folder === 'string') record.folder = params.folder.trim() || '待整理'
+    if (Array.isArray(params.tags)) {
+      record.tags = [...new Set(params.tags.filter((item): item is string => typeof item === 'string'))]
+    }
+    if (typeof params.pinned === 'boolean') record.pinned = params.pinned
+    record.updatedAt = Math.floor(Date.now() / 1000)
+    return delay(summaryOf(record))
+  }
+  if (method === 'deleteReport') {
+    const id = typeof params.id === 'string' ? params.id : ''
+    return delay(records.delete(id))
+  }
   if (method === 'saveArchive') {
     const parent = typeof params.parent === 'string' ? params.parent.trim() : ''
     const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : '周报'

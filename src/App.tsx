@@ -5,27 +5,29 @@ import type {
   GenerateResult,
   RangePreset,
   RecentRepo,
-  RepoInfo,
+  ReportKind,
   ReportRecord,
   ReportSummary,
+  RepoInfo,
   SavedArchive,
   ScanResult,
 } from './types'
-import { SetupPane } from './components/SetupPane'
-import { ReportPane } from './components/ReportPane'
+import { WorkflowPane } from './components/WorkflowPane'
 import { EvidencePane } from './components/EvidencePane'
-import { CalendarIcon, PanelIcon, RefreshIcon, SparkIcon } from './components/Icons'
-import { ConfirmDialog } from './components/ConfirmDialog'
+import { LibraryPane } from './components/LibraryPane'
+import { BookIcon, CalendarIcon, FileIcon, PanelIcon, RefreshIcon } from './components/Icons'
 import { fixtureMode, rpc, signalPainted, startTransport } from './lib/transport'
 import { copyText } from './lib/clipboard'
-import { localDate, rangeLabel, resolveRange } from './lib/dates'
-import { renderBriefBody, renderHtmlNote, renderMarkdown } from './lib/report'
+import { localDate, rangeLabel, resolveDayRange, resolveRange } from './lib/dates'
+import { renderBriefBody, renderHtmlNote, renderMarkdown, renderReportText, stripDailyPlanMarkdown } from './lib/report'
 import { commitKey } from './lib/commits'
 
 const LAST_REPO = 'weekpane.last-repo'
 const LAST_REPOS = 'weekpane.last-repos'
 const ARCHIVE_FOLDER = 'weekpane.archive-folder'
 const ARCHIVE_FORMAT = 'weekpane.archive-format'
+
+type Workspace = ReportKind | 'library'
 
 function defaultCustom(): { since: string; until: string } {
   const now = new Date()
@@ -34,15 +36,39 @@ function defaultCustom(): { since: string; until: string } {
   return { since: localDate(sinceDate), until }
 }
 
+function placeholderScan(range: DateRange, name = '手动记录'): ScanResult {
+  return {
+    path: '',
+    name,
+    branch: '',
+    head: '',
+    author: '',
+    email: '',
+    branches: [],
+    since: range.since,
+    until: range.until,
+    commits: [],
+    authors: [],
+    additions: 0,
+    deletions: 0,
+    activeDays: [],
+    total: 0,
+    truncated: false,
+    scannedBranches: 0,
+    repos: [],
+  }
+}
+
 export function App() {
   const initial = defaultCustom()
+  const [workspace, setWorkspace] = useState<Workspace>('weekly')
   const [recent, setRecent] = useState<RecentRepo[]>([])
   const [reports, setReports] = useState<ReportSummary[]>([])
-  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null)
   const [repos, setRepos] = useState<RepoInfo[]>([])
   const [preset, setPreset] = useState<RangePreset>('last-week')
   const [customSince, setCustomSince] = useState(initial.since)
   const [customUntil, setCustomUntil] = useState(initial.until)
+  const [reportDate, setReportDate] = useState(localDate(new Date()))
   const [author, setAuthor] = useState('')
   const [excludeMerges, setExcludeMerges] = useState(false)
   const [excludeBots, setExcludeBots] = useState(true)
@@ -52,7 +78,9 @@ export function App() {
   const [briefBody, setBriefBody] = useState('')
   const [scan, setScan] = useState<ScanResult | null>(null)
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
+  const [excludedDailyIds, setExcludedDailyIds] = useState<Set<string>>(new Set())
   const [result, setResult] = useState<GenerateResult | null>(null)
+  const [resultKind, setResultKind] = useState<ReportKind | null>(null)
   const [markdown, setMarkdown] = useState('')
   const [activeReportId, setActiveReportId] = useState('')
   const [editing, setEditing] = useState(false)
@@ -72,19 +100,55 @@ export function App() {
   const [archiveSaving, setArchiveSaving] = useState(false)
   const [archiveSaved, setArchiveSaved] = useState<SavedArchive | null>(null)
   const [archiveError, setArchiveError] = useState('')
+  const savedDraftRef = useRef({ id: '', markdown: '', brief: '' })
   const repo = repos[0] || null
 
+  const workbenchKind: ReportKind = workspace === 'daily' ? 'daily' : 'weekly'
   const range: DateRange = useMemo(
-    () => resolveRange(preset, customSince, customUntil),
-    [preset, customSince, customUntil],
+    () => workspace === 'daily'
+      ? resolveDayRange(reportDate)
+      : resolveRange(preset, customSince, customUntil),
+    [workspace, reportDate, preset, customSince, customUntil],
   )
+
+  const eligibleDailies = useMemo(() => {
+    if (workbenchKind !== 'weekly') return []
+    const start = range.since.slice(0, 10)
+    const end = range.until.slice(0, 10)
+    return reports
+      .filter((item) => {
+        if (item.kind !== 'daily') return false
+        const date = item.reportDate || item.since.slice(0, 10)
+        return date >= start && date <= end
+      })
+      .sort((left, right) =>
+        (right.reportDate || right.since).localeCompare(left.reportDate || left.since)
+        || right.createdAt - left.createdAt)
+  }, [reports, workbenchKind, range.since, range.until])
+
+  const includedDailyIds = useMemo(
+    () => eligibleDailies.filter((item) => !excludedDailyIds.has(item.id)).map((item) => item.id),
+    [eligibleDailies, excludedDailyIds],
+  )
+
+  const displayScan: ScanResult | null = useMemo(() => {
+    if (scan) return scan
+    if (workspace === 'daily' || generating || (result && resultKind === workspace)) {
+      return placeholderScan(range, workspace === 'daily' ? '手动记录' : '日报整合')
+    }
+    return null
+  }, [scan, workspace, generating, result, resultKind, range])
 
   function flash(message: string): void {
     setNotice(message)
     window.setTimeout(() => setNotice((current) => (current === message ? '' : current)), 2400)
   }
 
-  function paramsFor(paths: string[], authorValue = author, dateRange: DateRange = range) {
+  function upsertReport(summary: ReportSummary): void {
+    setReports((current) => [summary, ...current.filter((item) => item.id !== summary.id)])
+  }
+
+  function scanParamsFor(paths: string[], authorValue = author, dateRange: DateRange = range) {
     return {
       paths,
       path: paths[0] || '',
@@ -96,33 +160,66 @@ export function App() {
     }
   }
 
-  async function scanFor(paths: string[], authorValue = author, dateRange: DateRange = range): Promise<void> {
+  function clearOutput(): void {
+    setScan(null)
+    setExcluded(new Set())
+    setResult(null)
+    setResultKind(null)
+    setMarkdown('')
+    setBriefBody('')
+    setActiveReportId('')
+    setEditing(false)
+    setArchiveSaved(null)
+  }
+
+  function persistActiveDraft(): void {
+    if (!activeReportId || !result || !markdown) return
+    const kindNow = resultKind || (workspace === 'daily' ? 'daily' : 'weekly')
+    const nextBrief = kindNow === 'weekly' ? briefBody : ''
+    const saved = savedDraftRef.current
+    if (saved.id === activeReportId && saved.markdown === markdown && saved.brief === nextBrief) return
+    void rpc.saveReportDraft(activeReportId, markdown, kindNow === 'weekly' ? briefBody : undefined)
+      .then((summary) => {
+        savedDraftRef.current = { id: activeReportId, markdown, brief: nextBrief }
+        upsertReport(summary)
+      })
+      .catch(() => {})
+  }
+
+  async function scanFor(
+    paths: string[],
+    authorValue = author,
+    dateRange: DateRange = range,
+  ): Promise<void> {
     setBusy(true)
     setError('')
     setHighlight('')
     try {
       if (!paths.length) {
-        setScan(null)
-        setExcluded(new Set())
-        setResult(null)
-        setMarkdown('')
-        setBriefBody('')
-        setActiveReportId('')
+        clearOutput()
         return
       }
-      const data = await rpc.scan(paramsFor(paths, authorValue, dateRange))
+      const data = await rpc.scan(scanParamsFor(paths, authorValue, dateRange))
       setScan(data)
       setExcluded(new Set())
       setResult(null)
+      setResultKind(null)
       setMarkdown('')
       setBriefBody('')
       setActiveReportId('')
       setEditing(false)
+      setArchiveSaved(null)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
+  }
+
+  function currentDateRange(): DateRange {
+    return workspace === 'daily'
+      ? resolveDayRange(reportDate)
+      : resolveRange(preset, customSince, customUntil)
   }
 
   async function inspectAndScan(path: string, add = false): Promise<void> {
@@ -149,12 +246,7 @@ export function App() {
       setAuthor(nextAuthor)
       localStorage.setItem(LAST_REPO, next[0].path)
       localStorage.setItem(LAST_REPOS, JSON.stringify(next.map((item) => item.path)))
-      setScan(null)
-      setResult(null)
-      setMarkdown('')
-      setBriefBody('')
-      setActiveReportId('')
-      await scanFor(next.map((item) => item.path), nextAuthor)
+      await scanFor(next.map((item) => item.path), nextAuthor, currentDateRange())
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
       setBusy(false)
@@ -204,13 +296,8 @@ export function App() {
       setAuthor(nextAuthor)
       localStorage.setItem(LAST_REPO, next[0].path)
       localStorage.setItem(LAST_REPOS, JSON.stringify(next.map((item) => item.path)))
-      setScan(null)
-      setResult(null)
-      setMarkdown('')
-      setBriefBody('')
-      setActiveReportId('')
       if (failures.length) flash(`部分目录未添加：${failures.join('；')}`)
-      await scanFor(next.map((item) => item.path), nextAuthor)
+      await scanFor(next.map((item) => item.path), nextAuthor, currentDateRange())
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
       setBusy(false)
@@ -233,6 +320,12 @@ export function App() {
     void scanFor(repos.map((item) => item.path), author, nextRange)
   }
 
+  function chooseReportDate(next: string): void {
+    setReportDate(next || localDate(new Date()))
+    if (!repos.length) return
+    void scanFor(repos.map((item) => item.path), author, resolveDayRange(next || localDate(new Date())))
+  }
+
   function removeRepo(path: string): void {
     const removed = repos.find((item) => item.path === path)
     const next = repos.filter((item) => item.path !== path)
@@ -242,13 +335,7 @@ export function App() {
       localStorage.setItem(LAST_REPO, next[0].path)
       const nextAuthor = removed && author === removed.author ? next[0].author : author
       setAuthor(nextAuthor)
-      setScan(null)
-      setResult(null)
-      setMarkdown('')
-      setBriefBody('')
-      setActiveReportId('')
-      setEditing(false)
-      void scanFor(next.map((item) => item.path), nextAuthor)
+      void scanFor(next.map((item) => item.path), nextAuthor, currentDateRange())
     } else {
       setAuthor('')
       localStorage.removeItem(LAST_REPO)
@@ -257,49 +344,90 @@ export function App() {
     }
   }
 
+  function switchWorkspace(next: Workspace): void {
+    if (next === workspace) return
+    persistActiveDraft()
+    setEvidenceOpen(false)
+    if (next === 'library') {
+      setWorkspace('library')
+      return
+    }
+    setWorkspace(next)
+    if (result && resultKind === next) return
+    if (repos.length) {
+      const nextRange = next === 'daily'
+        ? resolveDayRange(reportDate)
+        : resolveRange(preset, customSince, customUntil)
+      void scanFor(repos.map((item) => item.path), author, nextRange)
+    } else {
+      clearOutput()
+    }
+  }
+
   function cancelGenerate(): void {
     generateAbort.current?.abort()
   }
 
   async function generate(): Promise<void> {
-    if (!repos.length || !scan || generating) return
+    if (workspace === 'library' || generating || busy) return
+    const kindNow = workspace
+    const currentRange = range
     const controller = new AbortController()
     generateAbort.current = controller
     setGenerating(true)
     setError('')
-    setProgress({ percent: 0, message: '正在准备生成…' })
+    setProgress({ percent: 0, message: kindNow === 'daily' ? '正在准备日报…' : '正在准备周报…' })
     try {
       const data = await rpc.generate(
         {
-          ...paramsFor(repos.map((item) => item.path)),
+          ...scanParamsFor(repos.map((item) => item.path), author, currentRange),
           excluded: [...excluded],
           extraContext: extra,
           tone,
+          kind: kindNow,
+          reportDate: kindNow === 'daily' ? reportDate : '',
+          dailyIds: kindNow === 'weekly' ? includedDailyIds : [],
         },
         {
           signal: controller.signal,
           onProgress: (item) => setProgress({ percent: item.percent, message: item.message }),
         },
       )
-      const nextMarkdown = renderMarkdown(data, scan)
+      const renderScan = scan || placeholderScan(currentRange, kindNow === 'daily' ? '手动记录' : '日报整合')
+      const nextMarkdown = renderMarkdown(data, renderScan, kindNow, reportDate)
+      const nextBrief = kindNow === 'weekly' ? renderBriefBody(data.report) : ''
       setResult(data)
+      setResultKind(kindNow)
       setMarkdown(nextMarkdown)
+      setBriefBody(nextBrief)
       setArchiveSaved(null)
-      setBriefBody(renderBriefBody(data.report))
-      setOutputMode('brief')
+      setOutputMode(kindNow === 'weekly' ? 'brief' : 'archive')
       setActiveReportId(data.historyId)
       setEditing(false)
       if (window.innerWidth <= 1180) setEvidenceOpen(false)
       let saveWarning = ''
       if (data.historyId) {
         try {
-          const summary = await rpc.saveReportDraft(data.historyId, nextMarkdown)
-          setReports((current) => [summary, ...current.filter((item) => item.id !== summary.id)].slice(0, 20))
+          const summary = await rpc.saveReportDraft(
+            data.historyId,
+            nextMarkdown,
+            kindNow === 'weekly' ? nextBrief : undefined,
+          )
+          savedDraftRef.current = {
+            id: data.historyId,
+            markdown: nextMarkdown,
+            brief: kindNow === 'weekly' ? nextBrief : '',
+          }
+          upsertReport(summary)
         } catch (cause) {
-          saveWarning = `周报已生成，但草稿保存失败：${cause instanceof Error ? cause.message : String(cause)}`
+          saveWarning = `报告已生成，但草稿保存失败：${cause instanceof Error ? cause.message : String(cause)}`
         }
       }
-      flash((data.warning || saveWarning || (data.engine === 'ai' ? '周报已生成并保存' : '已生成本地草稿并保存')).slice(0, 260))
+      flash((data.warning
+        || saveWarning
+        || (data.engine === 'ai'
+          ? (kindNow === 'daily' ? '日报已生成并归档' : '周报已生成并归档')
+          : '已生成保守草稿并归档')).slice(0, 260))
     } catch (cause) {
       if (controller.signal.aborted) flash('已取消生成')
       else setError(cause instanceof Error ? cause.message : String(cause))
@@ -328,14 +456,32 @@ export function App() {
     }
   }
 
+  async function copyReport(): Promise<void> {
+    if (!result) return
+    const kindNow = resultKind || (workspace === 'daily' ? 'daily' : 'weekly')
+    const text = renderReportText(markdown, kindNow)
+    if (!text) return
+    if (await copyText(text)) {
+      flash(kindNow === 'daily' ? '日报已复制，可直接粘贴' : '完整周报已复制，可直接粘贴')
+    } else {
+      setError('剪贴板不可用，请进入编辑模式手动复制')
+    }
+  }
+
   function downloadMarkdown(): void {
-    downloadText(markdown, `${repo?.name || 'weekpane'}-周报-${scan?.since.slice(0, 10) || ''}.md`, 'text/markdown;charset=utf-8')
+    const name = workspace === 'daily'
+      ? `日报-${reportDate}.md`
+      : `${repo?.name || 'weekpane'}-周报-${scan?.since.slice(0, 10) || ''}.md`
+    downloadText(markdown, name, 'text/markdown;charset=utf-8')
   }
 
   function downloadHtmlNote(): void {
-    if (!result || !scan) return
-    const name = `${repo?.name || 'weekpane'}-周报-${scan.since.slice(0, 10)}-HTML笔记.md`
-    downloadText(renderHtmlNote(result, scan), name, 'text/markdown;charset=utf-8')
+    if (!result || !displayScan) return
+    const kindNow = workspace === 'library' ? (resultKind || 'weekly') : workspace
+    const name = kindNow === 'daily'
+      ? `日报-${reportDate || displayScan.since.slice(0, 10)}-HTML笔记.md`
+      : `${repo?.name || 'weekpane'}-周报-${displayScan.since.slice(0, 10)}-HTML笔记.md`
+    downloadText(renderHtmlNote(result, displayScan, kindNow, reportDate), name, 'text/markdown;charset=utf-8')
   }
 
   function downloadText(content: string, filename: string, type: string): void {
@@ -385,16 +531,19 @@ export function App() {
   function archiveTitle(): string {
     const source = archiveFormat === 'markdown' ? markdown : result?.report.title || ''
     const h1 = source.match(/^#\s+(.+)$/m)?.[1]
-    const raw = h1 || result?.report.title || `${repo?.name || 'weekpane'} 周报 ${scan?.since.slice(0, 10) || ''}`
+    const raw = h1 || result?.report.title || (workspace === 'daily'
+      ? `工作日报 ${reportDate}`
+      : `${repo?.name || 'weekpane'} 周报 ${scan?.since.slice(0, 10) || ''}`)
     return raw
       .replace(/[\\/:*?"<>|]/g, '-')
       .replace(/[. ]+$/g, '')
       .trim()
-      .slice(0, 100) || '周报'
+      .slice(0, 100) || (workspace === 'daily' ? '工作日报' : '周报')
   }
 
   async function saveArchive(): Promise<void> {
-    if (!result || !scan) return
+    if (!result || !displayScan) return
+    const kindNow = workspace === 'library' ? (resultKind || 'weekly') : workspace
     setArchiveSaving(true)
     setArchiveError('')
     try {
@@ -402,7 +551,10 @@ export function App() {
         parent: archiveFolder,
         title: archiveTitle(),
         format: archiveFormat,
-        content: archiveFormat === 'html' ? renderHtmlNote(result, scan) : markdown,
+        kind: kindNow,
+        content: archiveFormat === 'html'
+          ? renderHtmlNote(result, displayScan, kindNow, reportDate)
+          : markdown,
       })
       setArchiveSaved(saved)
       flash(`已保存到笔记库：${saved.relPath}`)
@@ -415,10 +567,12 @@ export function App() {
 
   function toggleCommit(key: string): void {
     setResult(null)
+    setResultKind(null)
     setMarkdown('')
     setBriefBody('')
     setActiveReportId('')
     setEditing(false)
+    setArchiveSaved(null)
     setExcluded((current) => {
       const next = new Set(current)
       if (next.has(key)) next.delete(key)
@@ -430,10 +584,12 @@ export function App() {
   function selectAll(selected: boolean): void {
     if (!scan) return
     setResult(null)
+    setResultKind(null)
     setMarkdown('')
     setBriefBody('')
     setActiveReportId('')
     setEditing(false)
+    setArchiveSaved(null)
     setExcluded(selected ? new Set() : new Set(scan.commits.map((commit) => commitKey(commit, scan.path))))
   }
 
@@ -443,26 +599,72 @@ export function App() {
     setEvidenceOpen(true)
   }
 
+  function toggleDaily(id: string, included: boolean): void {
+    setExcludedDailyIds((current) => {
+      const next = new Set(current)
+      if (included) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function selectAllDailies(): void {
+    setExcludedDailyIds((current) => {
+      const next = new Set(current)
+      for (const item of eligibleDailies) next.delete(item.id)
+      return next
+    })
+  }
+
+  function clearDailies(): void {
+    setExcludedDailyIds((current) => {
+      const next = new Set(current)
+      for (const item of eligibleDailies) next.add(item.id)
+      return next
+    })
+  }
+
   async function openReport(id: string): Promise<void> {
     setBusy(true)
     setError('')
     try {
       const record: ReportRecord = await rpc.loadReport(id)
+      const kindNow: ReportKind = record.kind === 'daily' ? 'daily' : 'weekly'
+      const date = record.reportDate || record.scan.since.slice(0, 10)
       const repoScans = record.scan.repos?.length ? record.scan.repos : [record.scan]
-      const restoredRepos: RepoInfo[] = repoScans.map((item) => ({
-        path: item.path,
-        name: item.name,
-        branch: item.branch,
-        head: item.head,
-        author: item.author,
-        email: item.email,
-        branches: item.branches,
-        recent,
-      }))
+      const restoredRepos: RepoInfo[] = repoScans
+        .filter((item) => item.path)
+        .map((item) => ({
+          path: item.path,
+          name: item.name,
+          branch: item.branch,
+          head: item.head,
+          author: item.author,
+          email: item.email,
+          branches: item.branches,
+          recent,
+        }))
       setRepos(restoredRepos)
-      setPreset('custom')
-      setCustomSince(record.scan.since.slice(0, 10))
-      setCustomUntil(record.scan.until.slice(0, 10))
+      if (kindNow === 'daily') {
+        setWorkspace('daily')
+        setReportDate(date)
+      } else {
+        const restoredIds = new Set(record.dailyIds || [])
+        const start = record.scan.since.slice(0, 10)
+        const end = record.scan.until.slice(0, 10)
+        const eligible = reports.filter((item) => {
+          if (item.kind !== 'daily') return false
+          const itemDate = item.reportDate || item.since.slice(0, 10)
+          return itemDate >= start && itemDate <= end
+        })
+        setExcludedDailyIds(new Set(
+          eligible.filter((item) => !restoredIds.has(item.id)).map((item) => item.id),
+        ))
+        setWorkspace('weekly')
+        setPreset('custom')
+        setCustomSince(start)
+        setCustomUntil(end)
+      }
       setAuthor(record.author)
       setExcludeMerges(record.excludeMerges)
       setExcludeBots(record.excludeBots)
@@ -476,16 +678,26 @@ export function App() {
         if (excludedValues.has(commit.hash) || excludedValues.has(key)) restoredExcluded.add(key)
       }
       setExcluded(restoredExcluded)
+      const rawMarkdown = record.markdown || renderMarkdown(record.result, record.scan, kindNow, date)
+      const restoredMarkdown = kindNow === 'daily' ? stripDailyPlanMarkdown(rawMarkdown) : rawMarkdown
+      const restoredBrief = kindNow === 'weekly'
+        ? (record.briefBody || renderBriefBody(record.result.report))
+        : ''
       setResult(record.result)
-      setMarkdown(record.markdown || renderMarkdown(record.result, record.scan))
+      setResultKind(kindNow)
+      setMarkdown(restoredMarkdown)
+      setBriefBody(restoredBrief)
+      savedDraftRef.current = { id: record.id, markdown: restoredMarkdown, brief: restoredBrief }
       setArchiveSaved(null)
-      setBriefBody(renderBriefBody(record.result.report))
       setActiveReportId(record.id)
       setEditing(false)
+      setOutputMode(kindNow === 'weekly' ? 'brief' : 'archive')
       setHighlight('')
-      localStorage.setItem(LAST_REPO, record.repoPath)
-      localStorage.setItem(LAST_REPOS, JSON.stringify(restoredRepos.map((item) => item.path)))
-      flash(`已打开 ${record.repoName} 的历史周报`)
+      if (restoredRepos.length) {
+        localStorage.setItem(LAST_REPO, restoredRepos[0].path)
+        localStorage.setItem(LAST_REPOS, JSON.stringify(restoredRepos.map((item) => item.path)))
+      }
+      flash(`已打开 ${record.repoName || record.title} 的${kindNow === 'daily' ? '日报' : '周报'}`)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -493,46 +705,33 @@ export function App() {
     }
   }
 
-  function requestRemoveReport(id: string): void {
-    const report = reports.find((item) => item.id === id)
-    setPendingDelete({ id, title: report?.title || report?.repoName || '这条生成记录' })
-  }
-
-  async function removeReport(): Promise<void> {
-    const target = pendingDelete
-    if (!target) return
-    setPendingDelete(null)
-    try {
-      const removed = await rpc.deleteReport(target.id)
-      if (!removed) {
-        flash('记录已经不存在')
-        return
-      }
-      setReports((current) => current.filter((item) => item.id !== target.id))
-      if (activeReportId === target.id) setActiveReportId('')
-      flash('生成记录已删除')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    }
-  }
-
   useEffect(() => {
-    if (!activeReportId || !result || !markdown) return
+    if (!activeReportId || !result || !markdown || workspace === 'library') return
+    const kindNow = resultKind || (workspace === 'daily' ? 'daily' : 'weekly')
+    const nextBrief = kindNow === 'weekly' ? briefBody : ''
+    const saved = savedDraftRef.current
+    if (saved.id === activeReportId && saved.markdown === markdown && saved.brief === nextBrief) return
     const timer = window.setTimeout(() => {
-      void rpc.saveReportDraft(activeReportId, markdown)
+      const current = savedDraftRef.current
+      if (current.id === activeReportId && current.markdown === markdown && current.brief === nextBrief) return
+      void rpc.saveReportDraft(activeReportId, markdown, kindNow === 'weekly' ? briefBody : undefined)
         .then((summary) => {
-          setReports((current) => [summary, ...current.filter((item) => item.id !== summary.id)].slice(0, 20))
+          savedDraftRef.current = { id: activeReportId, markdown, brief: nextBrief }
+          upsertReport(summary)
         })
         .catch((cause) => {
           setNotice(`草稿保存失败：${cause instanceof Error ? cause.message : String(cause)}`)
         })
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [activeReportId, result, markdown])
+  }, [activeReportId, result, markdown, briefBody, resultKind, workspace])
 
   useEffect(() => {
-    if (outputMode === 'archive' && !foldersLoaded) void loadArchiveFolders()
-  }, [outputMode, foldersLoaded])
+    if (workspace === 'library') return
+    if ((workspace === 'daily' && !foldersLoaded) || (outputMode === 'archive' && !foldersLoaded)) {
+      void loadArchiveFolders()
+    }
+  }, [workspace, outputMode, foldersLoaded])
 
   useEffect(() => {
     const stop = startTransport()
@@ -546,7 +745,6 @@ export function App() {
         setReports(history)
         // The bundled plugin is served from a loopback port that changes on
         // every app launch, so localStorage is only a same-session shortcut.
-        // Fall back to the host-owned recent list for the next session.
         let savedPaths: string[] = []
         if (fixtureMode) {
           savedPaths = ['D:\\Develop\\yebian']
@@ -579,7 +777,11 @@ export function App() {
           localStorage.setItem(LAST_REPO, primary.path)
           localStorage.setItem(LAST_REPOS, JSON.stringify(loaded.map((item) => item.path)))
           if (failed.length) setError(`${failed.length} 个上次使用的项目已无法打开，已跳过。`)
-          await scanFor(loaded.map((item) => item.path), primary.author)
+          await scanFor(
+            loaded.map((item) => item.path),
+            primary.author,
+            resolveRange('last-week', initial.since, initial.until),
+          )
         } else if (failed.length) {
           setError('上次使用的项目已无法打开，请重新选择目录。')
         }
@@ -595,39 +797,85 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const hasManual = extra.trim().length > 0
+  const canGenerate = workspace !== 'library'
+    && !busy
+    && !generating
+    && (Boolean(scan)
+      || hasManual
+      || (workspace === 'weekly' ? includedDailyIds.length > 0 : false))
+  const contextText = workspace === 'library'
+    ? `${reports.length} 份已归档`
+    : `${repos.length > 1 ? `${repos[0].name} +${repos.length - 1}` : repo?.name || '未选择项目'} · ${rangeLabel(range)}`
+
   return (
     <div class="app-shell">
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark">W</span>
           <span class="brand-name">WeekPane</span>
-          <span class="brand-sub">周报工作台</span>
         </div>
+        <nav class="main-nav" role="tablist" aria-label="工作区">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspace === 'weekly'}
+            class={`nav-tab ${workspace === 'weekly' ? 'is-active' : ''}`}
+            onClick={() => switchWorkspace('weekly')}
+          >
+            <FileIcon size={14} /><span>周报</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspace === 'daily'}
+            class={`nav-tab ${workspace === 'daily' ? 'is-active' : ''}`}
+            onClick={() => switchWorkspace('daily')}
+          >
+            <CalendarIcon size={14} /><span>日报</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspace === 'library'}
+            class={`nav-tab ${workspace === 'library' ? 'is-active' : ''}`}
+            onClick={() => switchWorkspace('library')}
+          >
+            <BookIcon size={14} /><span>报告库</span>
+            {reports.length > 0 && <span class="nav-count">{reports.length}</span>}
+          </button>
+        </nav>
         <div class="topbar-context">
-          <span class="context-repo">
-            {repos.length > 1 ? `${repos[0].name} +${repos.length - 1}` : repo?.name || '未选择项目'}
-          </span>
-          <span class="context-dot">·</span>
-          <span class="context-range"><CalendarIcon size={12} /> {rangeLabel(range)}</span>
+          <span class="context-repo" title={contextText}>{contextText}</span>
         </div>
         <div class="topbar-actions">
-          {scan && (
-            <button type="button" class="btn btn-ghost btn-sm" onClick={() => setEvidenceOpen((value) => !value)}>
-              <PanelIcon size={14} /> 证据 {scan.commits.length - excluded.size}
+          {workspace !== 'library' && scan && (
+            <button
+              type="button"
+              class="top-action"
+              title="查看或排除提交证据"
+              onClick={() => setEvidenceOpen((value) => !value)}
+            >
+              <PanelIcon size={14} /><span>证据</span>
+              <span class="top-count">{scan.commits.length - excluded.size}</span>
             </button>
           )}
-          <button type="button" class="btn btn-ghost btn-sm" onClick={() => void scanFor(repos.map((item) => item.path))} disabled={!repos.length || busy}>
-            <RefreshIcon size={13} /> {busy ? '扫描中' : '扫描'}
-          </button>
-          <button type="button" class="btn btn-primary btn-sm" onClick={() => void generate()} disabled={!scan || busy || generating}>
-            <SparkIcon size={13} /> {generating ? '生成中' : result ? '重新生成' : '生成'}
-          </button>
+          {workspace !== 'library' && (
+            <button
+              type="button"
+              class="top-action"
+              onClick={() => void scanFor(repos.map((item) => item.path))}
+              disabled={!repos.length || busy}
+            >
+              <RefreshIcon size={14} /><span>{busy ? '扫描中' : '重新扫描'}</span>
+            </button>
+          )}
         </div>
       </header>
 
       {generating && (
         <div class="app-banner is-progress" role="status" aria-live="polite">
-          <span class="app-progress-label">{progress?.message || '正在生成周报…'}</span>
+          <span class="app-progress-label">{progress?.message || (workspace === 'daily' ? '正在生成日报…' : '正在生成周报…')}</span>
           <span class="app-progress-track" aria-hidden="true">
             <i class="app-progress-fill" style={{ width: `${Math.max(2, progress?.percent || 0)}%` }} />
           </span>
@@ -643,99 +891,106 @@ export function App() {
       )}
       {notice && <div class="app-banner is-notice">{notice}</div>}
 
-      <div class={`workbench ${scan && evidenceOpen ? 'has-evidence' : ''}`}>
-        <SetupPane
-          repo={repo}
-          repos={repos}
-          recent={recent}
+      {workspace === 'library' ? (
+        <LibraryPane
           reports={reports}
-          activeReportId={activeReportId}
-          preset={preset}
-          customSince={customSince}
-          customUntil={customUntil}
-          author={author}
-          excludeMerges={excludeMerges}
-          excludeBots={excludeBots}
-          tone={tone}
-          extra={extra}
-          scan={scan}
-          onPick={() => void pickRepos()}
-          onRecent={(path) => void inspectAndScan(path, true)}
-          onRemoveRepo={removeRepo}
-          onOpenReport={(id) => void openReport(id)}
-          onDeleteReport={requestRemoveReport}
-          onPreset={choosePreset}
-          onCustomSince={setCustomSince}
-          onCustomUntil={setCustomUntil}
-          onAuthor={setAuthor}
-          onExcludeMerges={setExcludeMerges}
-          onExcludeBots={setExcludeBots}
-          onTone={setTone}
-          onExtra={setExtra}
+          onSummary={upsertReport}
+          onDeleted={(id) => {
+            setReports((current) => current.filter((item) => item.id !== id))
+            if (activeReportId === id) clearOutput()
+          }}
+          onOpenWorkspace={openReport}
+          onNotify={flash}
         />
+      ) : (
+        <div class={`workbench ${scan && evidenceOpen ? 'has-evidence' : ''}`}>
+          <WorkflowPane
+            kind={workbenchKind}
+            reportDate={reportDate}
+            range={range}
+            repo={repo}
+            repos={repos}
+            recent={recent}
+            scan={scan}
+            excluded={excluded}
+            eligibleDailies={eligibleDailies}
+            excludedDailyIds={excludedDailyIds}
+            includedDailyIds={includedDailyIds}
+            preset={preset}
+            customSince={customSince}
+            customUntil={customUntil}
+            author={author}
+            excludeMerges={excludeMerges}
+            excludeBots={excludeBots}
+            tone={tone}
+            extra={extra}
+            outputMode={outputMode}
+            result={result}
+            markdown={markdown}
+            briefBody={briefBody}
+            editing={editing}
+            generating={generating}
+            busy={busy}
+            progress={progress}
+            canGenerate={canGenerate}
+            folders={folders}
+            archiveFolder={archiveFolder}
+            archiveFormat={archiveFormat}
+            archiveSaving={archiveSaving}
+            archiveSaved={archiveSaved}
+            archiveError={archiveError}
+            reportsCount={reports.length}
+            onPick={() => void pickRepos()}
+            onRecent={(path) => void inspectAndScan(path, true)}
+            onRemoveRepo={removeRepo}
+            onPreset={choosePreset}
+            onCustomSince={setCustomSince}
+            onCustomUntil={setCustomUntil}
+            onReportDate={chooseReportDate}
+            onAuthor={setAuthor}
+            onExcludeMerges={setExcludeMerges}
+            onExcludeBots={setExcludeBots}
+            onTone={setTone}
+            onExtra={setExtra}
+            onToggleDaily={toggleDaily}
+            onSelectAllDailies={selectAllDailies}
+            onClearDailies={clearDailies}
+            onGenerate={() => void generate()}
+            onCancelGenerate={cancelGenerate}
+            onToggleEdit={() => setEditing((value) => !value)}
+            onMarkdown={setMarkdown}
+            onOutputMode={setOutputMode}
+            onBriefBody={setBriefBody}
+            onCopy={() => void copyMarkdown()}
+            onCopyBrief={() => void copyBrief()}
+            onCopyReport={() => void copyReport()}
+            onDownload={downloadMarkdown}
+            onDownloadHtml={downloadHtmlNote}
+            onArchiveFolder={chooseArchiveFolder}
+            onArchiveFormat={chooseArchiveFormat}
+            onSaveArchive={() => void saveArchive()}
+            onOpenEvidence={() => setEvidenceOpen(true)}
+            onHighlight={highlightEvidence}
+          />
 
-        <ReportPane
-          scan={scan}
-          result={result}
-          excluded={excluded}
-          markdown={markdown}
-          editing={editing}
-          generating={generating}
-          outputMode={outputMode}
-          briefBody={briefBody}
-          folders={folders}
-          archiveFolder={archiveFolder}
-          archiveFormat={archiveFormat}
-          archiveSaving={archiveSaving}
-          archiveSaved={archiveSaved}
-          archiveError={archiveError}
-          onToggleEdit={() => setEditing((value) => !value)}
-          onMarkdown={setMarkdown}
-          onOutputMode={setOutputMode}
-          onBriefBody={setBriefBody}
-          onCopy={() => void copyMarkdown()}
-          onCopyBrief={() => void copyBrief()}
-          onDownload={downloadMarkdown}
-          onDownloadHtml={downloadHtmlNote}
-          onArchiveFolder={chooseArchiveFolder}
-          onArchiveFormat={chooseArchiveFormat}
-          onSaveArchive={() => void saveArchive()}
-          onOpenEvidence={() => setEvidenceOpen(true)}
-          onHighlight={highlightEvidence}
-        />
-
-        {scan && evidenceOpen && (
-          <>
-            <div class="evidence-scrim is-open" onClick={() => setEvidenceOpen(false)} />
-            <div class="evidence-slot is-open">
-              <EvidencePane
-                scan={scan}
-                result={result}
-                excluded={excluded}
-                highlight={highlight}
-                onToggle={toggleCommit}
-                onAll={selectAll}
-                onClose={() => setEvidenceOpen(false)}
-              />
-            </div>
-          </>
-        )}
-      </div>
-
-      <ConfirmDialog
-        request={
-          pendingDelete
-            ? {
-                title: `删除「${pendingDelete.title}」的生成记录？`,
-                detail: '当前页面里的正文不会被清空；已归档到笔记库的文件也不受影响。',
-                confirmLabel: '删除记录',
-                tone: 'danger',
-              }
-            : null
-        }
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={() => void removeReport()}
-      />
+          {scan && evidenceOpen && (
+            <>
+              <div class="evidence-scrim is-open" onClick={() => setEvidenceOpen(false)} />
+              <div class="evidence-slot is-open">
+                <EvidencePane
+                  scan={scan}
+                  result={result}
+                  excluded={excluded}
+                  highlight={highlight}
+                  onToggle={toggleCommit}
+                  onAll={selectAll}
+                  onClose={() => setEvidenceOpen(false)}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -1,4 +1,5 @@
 export type WorkbenchMode = 'light' | 'dark'
+export type ReportKind = 'weekly' | 'daily'
 
 export interface RecentRepo {
   path: string
@@ -90,6 +91,7 @@ export interface ScanResult {
 export interface ReportItem {
   summary: string
   evidenceIds: string[]
+  sourceRefs?: string[]
 }
 
 export interface ReportSection {
@@ -155,6 +157,13 @@ export interface ReportSummary {
   estimatedCost: number
   currency: string
   hasMarkdown: boolean
+  kind: ReportKind | string
+  reportDate: string
+  dailyIds: string[]
+  folder: string
+  tags: string[]
+  pinned: boolean
+  excerpt: string
 }
 
 export interface ReportRecord {
@@ -175,6 +184,13 @@ export interface ReportRecord {
   scan: ScanResult
   result: GenerateResult
   markdown: string
+  briefBody?: string
+  kind?: ReportKind | string
+  reportDate?: string
+  dailyIds?: string[]
+  folder?: string
+  tags?: string[]
+  pinned?: boolean
 }
 
 export type ArchiveFormat = 'html' | 'markdown'
@@ -184,6 +200,15 @@ export interface SaveArchiveParams {
   title: string
   format: ArchiveFormat
   content: string
+  kind?: ReportKind
+}
+
+export interface UpdateReportMetaParams {
+  id: string
+  title?: string
+  folder?: string
+  tags?: string[]
+  pinned?: boolean
 }
 
 export interface SavedArchive {
@@ -205,6 +230,9 @@ export interface GenerateParams extends ScanParams {
   excluded: string[]
   extraContext: string
   tone: 'standard' | 'concise' | 'detailed'
+  kind?: ReportKind
+  reportDate?: string
+  dailyIds?: string[]
 }
 
 export type RangePreset = 'last-week' | 'this-week' | 'last-7-days' | 'custom'

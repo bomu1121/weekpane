@@ -1,4 +1,4 @@
-import type { EvidenceRef, GenerateResult, ReportItem, ReportSection, ScanResult, WeeklyReport } from '../types'
+import type { EvidenceRef, GenerateResult, ReportItem, ReportKind, ReportSection, ScanResult, WeeklyReport } from '../types'
 import { localDate, shortRange } from './dates'
 
 function evidenceIndex(ids: string[], evidence: EvidenceRef[]): string {
@@ -18,20 +18,64 @@ function collectIds(report: WeeklyReport): string[] {
   return [...ids]
 }
 
-function visibleSections(report: WeeklyReport): ReportSection[] {
-  return report.sections.filter((section) =>
-    !(report.risks.length > 0 && /风险|阻塞/.test(section.heading))
-    && !(report.nextSteps.length > 0 && /下周|计划/.test(section.heading)))
+function isDailyPlanHeading(heading: string): boolean {
+  return /明日计划|次日计划|下一步计划|后续计划|待办计划/.test(heading)
 }
 
-export function renderMarkdown(result: GenerateResult, scan: ScanResult): string {
+function visibleSections(report: WeeklyReport, kind: ReportKind = 'weekly'): ReportSection[] {
+  return report.sections.filter((section) =>
+    !(kind === 'daily' && isDailyPlanHeading(section.heading))
+    && !(report.risks.length > 0 && /风险|阻塞/.test(section.heading))
+    && !(kind !== 'daily' && report.nextSteps.length > 0 && /下周|计划/.test(section.heading)))
+}
+
+export function stripDailyPlanMarkdown(markdown: string): string {
+  if (!markdown) return markdown
+  const kept: string[] = []
+  let skipping = false
+  for (const line of markdown.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('## ')) {
+      skipping = isDailyPlanHeading(trimmed.slice(3))
+      if (skipping) continue
+    } else if (trimmed.startsWith('# ')) {
+      skipping = false
+    }
+    if (!skipping) kept.push(line)
+  }
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()
+}
+
+function sourceLabels(item: ReportItem): string[] {
+  const refs = item.sourceRefs || []
+  const labels: string[] = []
+  if (refs.some((id) => id.startsWith('D'))) labels.push('日报')
+  if (refs.some((id) => id.startsWith('M'))) labels.push('补充')
+  return labels
+}
+
+function markdownSuffix(item: ReportItem): string {
+  const refs = [...item.evidenceIds, ...sourceLabels(item)]
+  return refs.length ? `（${refs.join('、')}）` : ''
+}
+
+export function renderMarkdown(
+  result: GenerateResult,
+  scan: ScanResult,
+  kind: ReportKind = 'weekly',
+  reportDate = '',
+): string {
   const report = result.report
   const lines: string[] = []
   lines.push(`# ${report.title}`)
   lines.push('')
-  lines.push(`- 统计周期：${shortRange(scan)}`)
-  lines.push(`- 项目：${scan.name}`)
-  lines.push(`- 范围：全部分支 / ${scan.scannedBranches} 个引用`)
+  if (kind === 'daily') {
+    lines.push(`- 日期：${reportDate || scan.since.slice(0, 10)}`)
+  } else {
+    lines.push(`- 统计周期：${shortRange(scan)}`)
+  }
+  if (scan.name) lines.push(`- 项目：${scan.name}`)
+  if (scan.scannedBranches > 0) lines.push(`- 范围：全部分支 / ${scan.scannedBranches} 个引用`)
   lines.push(`- 提交：${scan.commits.length} 条 · 活跃 ${scan.activeDays.length} 天`)
   lines.push(`- 变更：+${scan.additions} / -${scan.deletions}`)
   lines.push(`- 生成：${result.provider} / ${result.model}`)
@@ -40,12 +84,11 @@ export function renderMarkdown(result: GenerateResult, scan: ScanResult): string
     lines.push(`> ${report.summary}`)
     lines.push('')
   }
-  for (const section of visibleSections(report)) {
+  for (const section of visibleSections(report, kind)) {
     lines.push(`## ${section.heading}`)
     lines.push('')
     for (const item of section.items) {
-      const refs = item.evidenceIds.length ? `（${item.evidenceIds.join('、')}）` : ''
-      lines.push(`- ${item.summary}${refs}`)
+      lines.push(`- ${item.summary}${markdownSuffix(item)}`)
     }
     lines.push('')
   }
@@ -53,15 +96,14 @@ export function renderMarkdown(result: GenerateResult, scan: ScanResult): string
     lines.push('## 风险与阻塞')
     lines.push('')
     for (const item of report.risks) {
-      const refs = item.evidenceIds.length ? `（${item.evidenceIds.join('、')}）` : ''
-      lines.push(`- ${item.summary}${refs}`)
+      lines.push(`- ${item.summary}${markdownSuffix(item)}`)
     }
     lines.push('')
   }
-  if (report.nextSteps.length) {
+  if (kind !== 'daily' && report.nextSteps.length) {
     lines.push('## 下周计划')
     lines.push('')
-    for (const item of report.nextSteps) lines.push(`- ${item.summary}`)
+    for (const item of report.nextSteps) lines.push(`- ${item.summary}${markdownSuffix(item)}`)
     lines.push('')
   }
   const ids = collectIds(report)
@@ -128,6 +170,110 @@ export function renderBriefBody(report: WeeklyReport): string {
     .join('\n')
 }
 
+const REPORT_META_LINE = /^[-*+]\s*(?:日期|统计周期|项目|范围|提交|变更|生成)[：:]/
+const REPORT_REF_SUFFIX = /\s*（(?:(?:E\d+)|补充|日报)(?:、(?:(?:E\d+)|补充|日报))*）\s*$/
+
+function plainItemText(text: string): string {
+  return text
+    .replace(REPORT_REF_SUFFIX, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim()
+}
+
+/**
+ * Turn the editable Markdown draft into paste-ready plain text for company
+ * daily/weekly systems: keep title, summary, sections/risks/plans and numbered
+ * items, while dropping metadata bullets, evidence markers and the evidence index.
+ */
+export function renderReportText(markdown: string, kind: ReportKind = 'weekly'): string {
+  if (!markdown.trim()) return ''
+  const blocks: string[] = []
+  let list: string[] = []
+  let listNumber = 0
+  let attachList = false
+  let header = true
+  let skipping = false
+  let quoteOpen = false
+  let paragraphOpen = false
+
+  const flushList = () => {
+    if (!list.length) return
+    if (attachList && blocks.length) blocks[blocks.length - 1] += `\n${list.join('\n')}`
+    else blocks.push(list.join('\n'))
+    list = []
+    listNumber = 0
+    attachList = false
+  }
+
+  for (const raw of markdown.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = raw.trim()
+    if (!line) {
+      quoteOpen = false
+      paragraphOpen = false
+      continue
+    }
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*$/)
+    if (heading) {
+      flushList()
+      quoteOpen = false
+      paragraphOpen = false
+      const level = heading[1].length
+      const text = plainItemText(heading[2])
+      if (!text) continue
+      if (level > 1) {
+        header = false
+        if (text === '证据索引' || (kind === 'daily' && isDailyPlanHeading(text))) {
+          skipping = true
+          continue
+        }
+      }
+      skipping = false
+      blocks.push(text)
+      attachList = level > 1
+      continue
+    }
+    if (skipping) continue
+    if (header) {
+      if (REPORT_META_LINE.test(line) && !line.startsWith('>')) continue
+      if (!line.startsWith('>')) header = false
+    }
+    if (line.startsWith('>')) {
+      header = false
+      flushList()
+      paragraphOpen = false
+      const text = plainItemText(line.replace(/^>\s?/, ''))
+      if (!text) continue
+      if (quoteOpen && blocks.length) blocks[blocks.length - 1] += `\n${text}`
+      else blocks.push(text)
+      quoteOpen = true
+      continue
+    }
+    const listItem = line.match(/^(?:[-*+]\s+|\d+[.、]\s*)(.+)$/)
+    if (listItem) {
+      quoteOpen = false
+      paragraphOpen = false
+      const text = plainItemText(listItem[1])
+      if (!text) continue
+      listNumber += 1
+      list.push(`${listNumber}、${text}`)
+      continue
+    }
+    quoteOpen = false
+    flushList()
+    attachList = false
+    if (paragraphOpen && blocks.length) blocks[blocks.length - 1] += `\n${line}`
+    else {
+      const text = plainItemText(line)
+      if (!text) continue
+      blocks.push(text)
+    }
+    paragraphOpen = true
+  }
+  flushList()
+  return blocks.join('\n\n').trim()
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -146,14 +292,23 @@ function htmlItems(items: ReportItem[]): string {
       const ids = item.evidenceIds.length
         ? `<span class="eid">${item.evidenceIds.map(escapeHtml).join(' ')}</span>`
         : ''
-      return `<li><span>${escapeHtml(item.summary)}</span>${ids}</li>`
+      const sources = sourceLabels(item)
+        .map((label) => `<span class="src">${escapeHtml(label)}</span>`)
+        .join('')
+      return `<li><span>${escapeHtml(item.summary)}</span>${ids}${sources}</li>`
     })
     .join('\n')
 }
 
-export function renderHtmlNote(result: GenerateResult, scan: ScanResult): string {
+export function renderHtmlNote(
+  result: GenerateResult,
+  scan: ScanResult,
+  kind: ReportKind = 'weekly',
+  reportDate = '',
+): string {
   const report = result.report
-  const sections = visibleSections(report)
+  const isDaily = kind === 'daily'
+  const sections = visibleSections(report, kind)
     .map(
       (section) =>
         `<section><h2>${escapeHtml(section.heading)}</h2><ul>${htmlItems(section.items)}</ul></section>`,
@@ -162,7 +317,7 @@ export function renderHtmlNote(result: GenerateResult, scan: ScanResult): string
   const risks = report.risks.length
     ? `<section class="risk"><h2>风险与阻塞</h2><ul>${htmlItems(report.risks)}</ul></section>`
     : ''
-  const nextSteps = report.nextSteps.length
+  const nextSteps = !isDaily && report.nextSteps.length
     ? `<section class="next"><h2>下周计划</h2><ul>${htmlItems(report.nextSteps)}</ul></section>`
     : ''
   const evidence = result.evidence.length
@@ -180,7 +335,7 @@ export function renderHtmlNote(result: GenerateResult, scan: ScanResult): string
     `创建日期: ${localDate(new Date())}`,
     'tags:',
     '  - 格式/HTML',
-    '  - 周报',
+    `  - ${isDaily ? '日报' : '周报'}`,
     '---',
     '',
   ].join('\n')
@@ -205,6 +360,7 @@ h2{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;
 ul,ol{margin:0;padding-left:20px}
 li{margin:0 0 8px;padding-left:2px}
 .eid{display:inline-block;margin-left:6px;padding:0 5px;border:1px solid var(--line);border-radius:4px;color:var(--blue);font:10px/18px ui-monospace,Consolas,monospace;vertical-align:1px}
+.src{display:inline-block;margin-left:5px;padding:0 5px;border-radius:4px;background:var(--soft);color:var(--muted);font:10px/18px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;vertical-align:1px}
 .risk h2{color:var(--red)}
 .next h2{color:var(--blue)}
 .evidence{margin-top:36px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:11.5px}
@@ -216,11 +372,11 @@ footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);color:v
 <body>
 <main>
 <header>
-  <div class="kicker">Weekly archive · ${escapeHtml(scan.name)}</div>
+  <div class="kicker">${isDaily ? 'Daily archive' : 'Weekly archive'} · ${escapeHtml(scan.name || '手动记录')}</div>
   <h1>${title}</h1>
   <div class="meta">
-    <span>${escapeHtml(shortRange(scan))}</span>
-    <span>${scan.scannedBranches} 个分支引用</span>
+    <span>${escapeHtml(isDaily ? (reportDate || scan.since.slice(0, 10)) : shortRange(scan))}</span>
+    ${scan.scannedBranches > 0 ? `<span>${scan.scannedBranches} 个分支引用</span>` : ''}
     <span>${scan.commits.length} 条提交</span>
     <span>+${scan.additions} / -${scan.deletions}</span>
   </div>
