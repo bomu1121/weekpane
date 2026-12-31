@@ -1,11 +1,18 @@
 import type {
   CommitEvidence,
   GenerateResult,
+  PlanCandidates,
   ReportKind,
   ReportRecord,
   ReportSummary,
   RepoInfo,
   ScanResult,
+  ScheduleDoc,
+  ScheduleDocDetail,
+  ScheduleDocSummary,
+  ScheduleDraftItem,
+  ScheduleImportDoc,
+  ScheduleItem,
 } from '../types'
 
 const iso = (day: number, hour: number, minute: number) =>
@@ -537,16 +544,345 @@ function delay<T>(value: T): Promise<T> {
   return new Promise((resolve) => window.setTimeout(() => resolve(value), 240))
 }
 
+let selectedPaths: string[] = [repo.path]
+let savedAuthorFilter: string | null = null
+
+function authorTerms(raw: string): string[] {
+  const terms: string[] = []
+  const seen = new Set<string>()
+  for (const part of raw.trim().split(/[、,，;；|]/)) {
+    const term = part.trim().toLowerCase()
+    if (!term || seen.has(term)) continue
+    seen.add(term)
+    terms.push(term)
+  }
+  return terms
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function dateKey(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+function mondayOf(date: Date): Date {
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  const offset = (day.getDay() + 6) % 7
+  day.setDate(day.getDate() - offset)
+  return day
+}
+
+function nextWeekRange(since: string, until: string): { start: string; end: string } {
+  const raw = (until || since || '').slice(0, 10)
+  const parsed = raw ? new Date(`${raw}T00:00:00`) : new Date()
+  const anchor = Number.isNaN(parsed.getTime()) ? new Date() : parsed
+  const start = new Date(mondayOf(anchor).getTime() + 7 * 86_400_000)
+  const end = new Date(start.getTime() + 6 * 86_400_000)
+  return { start: dateKey(start), end: dateKey(end) }
+}
+
+const seedMonday = mondayOf(new Date())
+const seedWeekStart = dateKey(seedMonday)
+const seedWeekEnd = dateKey(new Date(seedMonday.getTime() + 6 * 86_400_000))
+const seedWeekLabel = `${seedWeekStart} ~ ${seedWeekEnd}`
+const seedDeadline = dateKey(new Date(seedMonday.getTime() + 3 * 86_400_000))
+
+function scheduleMeta() {
+  return {
+    stage: '',
+    platform: '',
+    nature: '',
+    prerequisite: '',
+    wave: '',
+    complexity: '',
+    deadline: '',
+    estimatedDays: '',
+    linkedItems: '',
+    deliveryNote: '',
+    checklist: [] as string[],
+  }
+}
+
+let scheduleDocs: ScheduleDoc[] = [
+  {
+    id: 'sd-fixture-1',
+    createdAt: 1797000000,
+    updatedAt: 1797000000,
+    title: '产品研发下周排期',
+    sourceKind: 'excel',
+    fileName: '产品研发排期.xlsx',
+    contentHash: 'fixture-schedule-1',
+    weekScope: seedWeekLabel,
+    status: 'active',
+    rawText: `负责人\t任务\t项目\t模块\t周次\n念前\t完成算力后台接口联调与回归\t算力后台\t接口\t${seedWeekLabel}\n陈亮衡\t补充周报页面交互与排期池说明\t算力前台\t周报\t${seedWeekLabel}\n陈亮衡\t整理下周风险与依赖\t算力后台\t联调\t待定`,
+  },
+  {
+    id: 'sd-fixture-2',
+    createdAt: 1797000000,
+    updatedAt: 1797000000,
+    title: '周会安排截图（OCR）',
+    sourceKind: 'image',
+    fileName: '周会安排.png',
+    contentHash: 'fixture-schedule-2',
+    weekScope: '',
+    status: 'active',
+    rawText: '念前 负责 梳理排期池导入预览流程\n张三 负责 评审新的权限方案',
+  },
+]
+
+let scheduleItems: ScheduleItem[] = [
+  {
+    id: 'si-fixture-1',
+    docId: 'sd-fixture-1',
+    docTitle: '产品研发下周排期',
+    createdAt: 1797000000,
+    updatedAt: 1797000000,
+    sortOrder: 0,
+    task: '完成算力后台接口联调与回归',
+    project: '算力后台',
+    module: '接口',
+    owner: '念前',
+    weekStart: seedWeekStart,
+    weekEnd: seedWeekEnd,
+    weekLabel: seedWeekLabel,
+    status: 'confirmed',
+    mine: true,
+    mineOverride: 0,
+    sourceRef: '产品研发下周排期!第2行',
+    rawText: `念前\t完成算力后台接口联调与回归\t算力后台\t接口\t${seedWeekLabel}`,
+    note: '',
+    stage: '1.数据与权限底座',
+    platform: '后端',
+    nature: '联调验收',
+    prerequisite: 'J01 接口契约冻结',
+    wave: '前置契约',
+    complexity: '高',
+    deadline: seedDeadline,
+    estimatedDays: '3',
+    linkedItems: 'Q01、Q02',
+    deliveryNote: '接口联调通过并完成回归验证',
+    checklist: ['冻结接口字段', '补充异常用例', '提交联调记录'],
+  },
+  {
+    id: 'si-fixture-2',
+    docId: 'sd-fixture-1',
+    docTitle: '产品研发下周排期',
+    createdAt: 1797000000,
+    updatedAt: 1797000000,
+    sortOrder: 1,
+    task: '补充周报页面交互与排期池说明',
+    project: '算力前台',
+    module: '周报',
+    owner: '陈亮衡',
+    weekStart: seedWeekStart,
+    weekEnd: seedWeekEnd,
+    weekLabel: seedWeekLabel,
+    status: 'confirmed',
+    mine: true,
+    mineOverride: 0,
+    sourceRef: '产品研发下周排期!第3行',
+    rawText: `陈亮衡\t补充周报页面交互与排期池说明\t算力前台\t周报\t${seedWeekLabel}`,
+    note: '',
+    stage: '2.排期池体验',
+    platform: '用户端',
+    nature: '功能扩展',
+    prerequisite: '',
+    wave: '第一批',
+    complexity: '中',
+    deadline: seedDeadline,
+    estimatedDays: '2',
+    linkedItems: 'Q04',
+    deliveryNote: '页面可完成导入、筛选与确认',
+    checklist: ['导入预览可校对', '卡片展示关键字段'],
+  },
+  {
+    id: 'si-fixture-3',
+    docId: 'sd-fixture-1',
+    docTitle: '产品研发下周排期',
+    createdAt: 1797000000,
+    updatedAt: 1797000000,
+    sortOrder: 2,
+    task: '整理下周风险与依赖',
+    project: '算力后台',
+    module: '联调',
+    owner: '陈亮衡',
+    weekStart: '',
+    weekEnd: '',
+    weekLabel: '待定',
+    status: 'candidate',
+    mine: true,
+    mineOverride: 0,
+    sourceRef: '产品研发下周排期!第4行',
+    rawText: '陈亮衡\t整理下周风险与依赖\t算力后台\t联调\t待定',
+    note: '',
+    ...scheduleMeta(),
+  },
+  {
+    id: 'si-fixture-4',
+    docId: 'sd-fixture-1',
+    docTitle: '产品研发下周排期',
+    createdAt: 1797000000,
+    updatedAt: 1797000000,
+    sortOrder: 3,
+    task: '评审新的权限方案',
+    project: '平台',
+    module: '权限',
+    owner: '张三',
+    weekStart: seedWeekStart,
+    weekEnd: seedWeekEnd,
+    weekLabel: seedWeekLabel,
+    status: 'candidate',
+    mine: false,
+    mineOverride: 0,
+    sourceRef: '产品研发下周排期!第5行',
+    rawText: `张三\t评审新的权限方案\t平台\t权限\t${seedWeekLabel}`,
+    note: '',
+    ...scheduleMeta(),
+  },
+  {
+    id: 'si-fixture-5',
+    docId: 'sd-fixture-2',
+    docTitle: '周会安排截图（OCR）',
+    createdAt: 1797000000,
+    updatedAt: 1797000000,
+    sortOrder: 0,
+    task: '梳理排期池导入预览流程',
+    project: 'WeekPane',
+    module: '排期池',
+    owner: '念前',
+    weekStart: '',
+    weekEnd: '',
+    weekLabel: '',
+    status: 'candidate',
+    mine: true,
+    mineOverride: 0,
+    sourceRef: '第1行',
+    rawText: '念前 负责 梳理排期池导入预览流程',
+    note: '',
+    ...scheduleMeta(),
+  },
+]
+
+let fixtureDocSeq = 10
+let fixtureItemSeq = 100
+
+function scheduleTerms(): string[] {
+  if (savedAuthorFilter !== null) return authorTerms(savedAuthorFilter)
+  return ['念前', '陈亮衡']
+}
+
+function effectiveMine(override: number, owner: string, rawText: string, terms: string[]): boolean {
+  if (override === 1) return true
+  if (override === -1) return false
+  if (/我负责|我参与|我主导|我跟进|我来负责/.test(`${owner} ${rawText}`)) return true
+  const haystack = (owner.trim() ? owner : rawText).toLowerCase()
+  return terms.some((term) => term && haystack.includes(term))
+}
+
+function scheduleSummary(doc: ScheduleDoc): ScheduleDocSummary {
+  const items = scheduleItems.filter((item) => item.docId === doc.id)
+  const mine = items.filter((item) => item.mine).length
+  return {
+    ...doc,
+    itemCount: items.length,
+    mineCount: mine,
+    excerpt: doc.rawText.replace(/\s+/g, ' ').slice(0, 90),
+  }
+}
+
+function scheduleDetail(id: string): ScheduleDocDetail {
+  const doc = scheduleDocs.find((item) => item.id === id)
+  if (!doc) throw new Error('这条排期文档不存在或已被删除')
+  return {
+    doc: clone(doc),
+    items: scheduleItems.filter((item) => item.docId === id).map((item) => clone(item)),
+  }
+}
+
+function scheduleDraft(line: string, terms: string[]): ScheduleDraftItem {
+  const cells = line.split(/\t|\s*\|\s*/).map((cell) => cell.trim()).filter(Boolean)
+  const found = terms.find((term) => line.toLowerCase().includes(term)) || ''
+  let owner = found
+  let task = cells.length > 1 ? cells.slice(1).join(' · ') : line
+  if (cells.length > 1 && terms.some((term) => cells[0].includes(term))) {
+    owner = cells[0]
+    task = cells[1]
+  }
+  return {
+    task,
+    project: '',
+    module: '',
+    owner,
+    weekStart: '',
+    weekEnd: '',
+    weekLabel: '',
+    status: 'candidate',
+    mine: effectiveMine(0, owner, line, terms),
+    mineOverride: 0,
+    sourceRef: '',
+    rawText: line,
+    note: '',
+    ...scheduleMeta(),
+  }
+}
+
+function buildPreviewDoc(
+  sourceKind: string,
+  fileName: string,
+  title: string,
+  rawText: string,
+  sourcePath: string,
+  weekScope: string,
+  terms: string[],
+): ScheduleImportDoc {
+  const contentHash = `fixture-${fileName}-${rawText.length}`
+  const existing = scheduleDocs.find((doc) => doc.contentHash === contentHash)
+  const lines = rawText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  const body = lines.filter((line) => !/负责人|任务|项目|周次/.test(line))
+  return {
+    sourceKind,
+    fileName,
+    title,
+    rawText,
+    weekScope,
+    contentHash,
+    sourcePath,
+    duplicateOf: existing ? existing.title : '',
+    warnings: [],
+    items: body.map((line) => scheduleDraft(line, terms)),
+  }
+}
+
 export function call(method: string, params: Record<string, unknown>): Promise<unknown> {
   if (method === 'listRecent') return delay(repo.recent)
+  if (method === 'listSelected') return delay([...selectedPaths])
+  if (method === 'saveSelection') {
+    selectedPaths = Array.isArray(params.paths)
+      ? params.paths.filter((item): item is string => typeof item === 'string')
+      : []
+    return delay([...selectedPaths])
+  }
+  if (method === 'getAuthorFilter') return delay(savedAuthorFilter)
+  if (method === 'saveAuthorFilter') {
+    savedAuthorFilter = typeof params.author === 'string' ? params.author.trim() : ''
+    const terms = scheduleTerms()
+    for (const item of scheduleItems) {
+      item.mine = effectiveMine(item.mineOverride, item.owner, item.rawText, terms)
+    }
+    return delay(savedAuthorFilter)
+  }
   if (method === 'listFolders') return delay(['待整理', '开发测试', '周报'])
   if (method === 'pickRepo') return delay(repo.path)
   if (method === 'pickRepos') return delay([repo.path])
   if (method === 'inspect') return delay(repo)
   if (method === 'scan') {
-    const author = typeof params.author === 'string' ? params.author.trim().toLowerCase() : ''
-    const filtered = author
-      ? commits.filter((commit) => commit.author.toLowerCase().includes(author) || commit.email.toLowerCase().includes(author))
+    const terms = authorTerms(typeof params.author === 'string' ? params.author : '')
+    const filtered = terms.length
+      ? commits.filter((commit) =>
+          terms.some((term) =>
+            commit.author.toLowerCase().includes(term) || commit.email.toLowerCase().includes(term)))
       : commits
     return delay({
       ...scanResult,
@@ -567,12 +903,29 @@ export function call(method: string, params: Record<string, unknown>): Promise<u
     const dailyIds = Array.isArray(params.dailyIds)
       ? params.dailyIds.filter((item): item is string => typeof item === 'string')
       : []
+    const scheduleItemIds = Array.isArray(params.scheduleItemIds)
+      ? params.scheduleItemIds.filter((item): item is string => typeof item === 'string')
+      : []
+    const requestSince = typeof params.since === 'string' && params.since ? params.since : scanResult.since
+    const requestUntil = typeof params.until === 'string' && params.until ? params.until : scanResult.until
     const base = clone(kind === 'daily' ? dailyGenerated : generated)
     const id = kind === 'daily' ? 'wr-daily-fixture' : 'wr-fixture'
     const savedAt = Math.floor(Date.now() / 1000)
     base.historyId = id
     base.savedAt = savedAt
     if (kind === 'daily') base.report.title = `${reportDate} 工作日报`
+    const planItems = kind === 'weekly'
+      ? scheduleItemIds
+          .map((id) => scheduleItems.find((item) => item.id === id))
+          .filter((item): item is ScheduleItem => Boolean(item))
+      : []
+    if (kind === 'weekly') {
+      base.report.nextSteps = planItems.map((item, index) => ({
+        summary: item.task.trim().slice(0, 80),
+        evidenceIds: [],
+        planRefs: [`P${index + 1}`],
+      }))
+    }
     if (extraLines.length) {
       const withoutManual = (items: GenerateResult['report']['sections'][number]['items']) =>
         items.filter((item) => !(item.sourceRefs || []).some((ref) => ref.startsWith('M')))
@@ -617,7 +970,7 @@ export function call(method: string, params: Record<string, unknown>): Promise<u
           since: `${reportDate}T00:00:00+08:00`,
           until: `${reportDate}T23:59:59+08:00`,
         }
-      : scanResult
+      : { ...scanResult, since: requestSince, until: requestUntil }
     const record: ReportRecord = {
       id,
       createdAt: savedAt,
@@ -640,6 +993,7 @@ export function call(method: string, params: Record<string, unknown>): Promise<u
       kind,
       reportDate: kind === 'daily' ? reportDate : '',
       dailyIds: kind === 'weekly' ? dailyIds : [],
+      planItems: kind === 'weekly' ? planItems : [],
       folder: '待整理',
       tags: [],
       pinned: false,
@@ -691,6 +1045,253 @@ export function call(method: string, params: Record<string, unknown>): Promise<u
       relPath: parent ? `${parent}/${title}.md` : `${title}.md`,
       id: 'fixture-archive',
     })
+  }
+  if (method === 'pickScheduleFiles') {
+    return delay(['D:\\排期\\2026-12-28-产品研发排期.xlsx'])
+  }
+  if (method === 'listScheduleSources') {
+    const sorted = [...scheduleDocs].sort((left, right) =>
+      Number(right.status === 'active') - Number(left.status === 'active')
+      || right.updatedAt - left.updatedAt)
+    return delay(sorted.map(scheduleSummary))
+  }
+  if (method === 'getScheduleSource') {
+    const id = typeof params.id === 'string' ? params.id : ''
+    try {
+      return delay(scheduleDetail(id))
+    } catch (cause) {
+      return Promise.reject(cause)
+    }
+  }
+  if (method === 'previewScheduleImport') {
+    const terms = scheduleTerms()
+    const weekScope = typeof params.weekScope === 'string' ? params.weekScope.trim() : ''
+    const docs: ScheduleImportDoc[] = []
+    const paths = Array.isArray(params.paths)
+      ? params.paths.filter((item): item is string => typeof item === 'string')
+      : []
+    for (const rawPath of paths) {
+      const fileName = rawPath.split(/[\\/]/).pop() || '排期文件'
+      const ext = fileName.split('.').pop()?.toLowerCase() || ''
+      const sourceKind = ext === 'xlsx' || ext === 'xlsm'
+        ? 'excel'
+        : ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'].includes(ext)
+          ? 'image'
+          : ext === 'pdf'
+            ? 'pdf'
+            : ext === 'csv' || ext === 'tsv'
+              ? 'csv'
+              : 'text'
+      const title = fileName.replace(/\.[^.]+$/, '')
+      const rawText = sourceKind === 'image'
+        ? '念前 负责 完成下周接口联调与回归\n陈亮衡 负责 补充周报页面交互'
+        : `负责人\t任务\t周次\n念前\t完成下周接口联调与回归\t${weekScope}\n陈亮衡\t补充周报页面交互\t${weekScope}`
+      docs.push(buildPreviewDoc(sourceKind, fileName, title, rawText, rawPath, weekScope, terms))
+    }
+    const text = typeof params.text === 'string' ? params.text.trim() : ''
+    if (text) {
+      const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : '粘贴的排期'
+      docs.push(buildPreviewDoc('text', '', title, text, '', weekScope, terms))
+    }
+    return delay({
+      docs,
+      errors: docs.length ? [] : ['请选择排期文件，或粘贴排期文本'],
+      authorTerms: terms,
+    })
+  }
+  if (method === 'saveScheduleSource') {
+    const terms = scheduleTerms()
+    const rawText = typeof params.rawText === 'string' ? params.rawText : ''
+    const drafts = Array.isArray(params.items) ? params.items as ScheduleDraftItem[] : []
+    if (!drafts.length && !rawText.trim()) return Promise.reject(new Error('排期内容为空，没有可保存的文档或任务'))
+    const id = `sd-fixture-${++fixtureDocSeq}`
+    const now = Math.floor(Date.now() / 1000)
+    const doc: ScheduleDoc = {
+      id,
+      createdAt: now,
+      updatedAt: now,
+      title: (typeof params.title === 'string' && params.title.trim()) || '未命名排期',
+      sourceKind: typeof params.sourceKind === 'string' && params.sourceKind ? params.sourceKind : 'text',
+      fileName: typeof params.fileName === 'string' ? params.fileName : '',
+      contentHash: typeof params.contentHash === 'string' ? params.contentHash : `fixture-${id}`,
+      weekScope: typeof params.weekScope === 'string' ? params.weekScope : '',
+      status: 'active',
+      rawText,
+    }
+    scheduleDocs.push(doc)
+    drafts.forEach((draft, index) => {
+      const task = typeof draft.task === 'string' ? draft.task.trim() : ''
+      if (!task) return
+      const owner = typeof draft.owner === 'string' ? draft.owner.trim() : ''
+      const raw = typeof draft.rawText === 'string' && draft.rawText ? draft.rawText : task
+      const override = draft.mineOverride === 1 || draft.mineOverride === -1 ? draft.mineOverride : 0
+      scheduleItems.push({
+        id: `si-fixture-${++fixtureItemSeq}`,
+        docId: id,
+        docTitle: doc.title,
+        createdAt: now,
+        updatedAt: now,
+        sortOrder: index,
+        task,
+        project: typeof draft.project === 'string' ? draft.project : '',
+        module: typeof draft.module === 'string' ? draft.module : '',
+        owner,
+        weekStart: typeof draft.weekStart === 'string' ? draft.weekStart : '',
+        weekEnd: typeof draft.weekEnd === 'string' ? draft.weekEnd : '',
+        weekLabel: typeof draft.weekLabel === 'string' ? draft.weekLabel : '',
+        status: draft.status === 'confirmed' || draft.status === 'excluded' ? draft.status : 'candidate',
+        mine: effectiveMine(override, owner, raw, terms),
+        mineOverride: override,
+        sourceRef: typeof draft.sourceRef === 'string' ? draft.sourceRef : '',
+        rawText: raw,
+        note: typeof draft.note === 'string' ? draft.note : '',
+        stage: typeof draft.stage === 'string' ? draft.stage : '',
+        platform: typeof draft.platform === 'string' ? draft.platform : '',
+        nature: typeof draft.nature === 'string' ? draft.nature : '',
+        prerequisite: typeof draft.prerequisite === 'string' ? draft.prerequisite : '',
+        wave: typeof draft.wave === 'string' ? draft.wave : '',
+        complexity: typeof draft.complexity === 'string' ? draft.complexity : '',
+        deadline: typeof draft.deadline === 'string' ? draft.deadline : '',
+        estimatedDays: typeof draft.estimatedDays === 'string' ? draft.estimatedDays : '',
+        linkedItems: typeof draft.linkedItems === 'string' ? draft.linkedItems : '',
+        deliveryNote: typeof draft.deliveryNote === 'string' ? draft.deliveryNote : '',
+        checklist: Array.isArray(draft.checklist) ? draft.checklist.filter((entry) => typeof entry === 'string') : [],
+      })
+    })
+    return delay(scheduleDetail(id))
+  }
+  if (method === 'updateScheduleSource') {
+    const id = typeof params.id === 'string' ? params.id : ''
+    const doc = scheduleDocs.find((item) => item.id === id)
+    if (!doc) return Promise.reject(new Error('这条排期文档不存在或已被删除'))
+    if (typeof params.title === 'string' && params.title.trim()) doc.title = params.title.trim()
+    if (typeof params.weekScope === 'string') doc.weekScope = params.weekScope.trim()
+    if (typeof params.status === 'string') doc.status = params.status === 'archived' ? 'archived' : 'active'
+    doc.updatedAt = Math.floor(Date.now() / 1000)
+    for (const item of scheduleItems) {
+      if (item.docId === id) item.docTitle = doc.title
+    }
+    return delay(scheduleSummary(doc))
+  }
+  if (method === 'deleteScheduleSource') {
+    const id = typeof params.id === 'string' ? params.id : ''
+    const exists = scheduleDocs.some((item) => item.id === id)
+    scheduleDocs = scheduleDocs.filter((item) => item.id !== id)
+    scheduleItems = scheduleItems.filter((item) => item.docId !== id)
+    return delay(exists)
+  }
+  if (method === 'createScheduleItem') {
+    const docId = typeof params.docId === 'string' ? params.docId : ''
+    const doc = scheduleDocs.find((item) => item.id === docId)
+    if (!doc) return Promise.reject(new Error('这条排期文档不存在或已被删除'))
+    const task = typeof params.task === 'string' ? params.task.trim() : ''
+    if (!task) return Promise.reject(new Error('任务内容不能为空'))
+    const terms = scheduleTerms()
+    const now = Math.floor(Date.now() / 1000)
+    const owner = typeof params.owner === 'string' ? params.owner.trim() : ''
+    const override = params.mineOverride === 1 || params.mineOverride === -1 ? params.mineOverride as number : 0
+    const item: ScheduleItem = {
+      id: `si-fixture-${++fixtureItemSeq}`,
+      docId,
+      docTitle: doc.title,
+      createdAt: now,
+      updatedAt: now,
+      sortOrder: scheduleItems.filter((entry) => entry.docId === docId).length,
+      task,
+      project: typeof params.project === 'string' ? params.project.trim() : '',
+      module: typeof params.module === 'string' ? params.module.trim() : '',
+      owner,
+      weekStart: typeof params.weekStart === 'string' ? params.weekStart.trim() : '',
+      weekEnd: typeof params.weekEnd === 'string' ? params.weekEnd.trim() : '',
+      weekLabel: typeof params.weekLabel === 'string' ? params.weekLabel.trim() : '',
+      status: params.status === 'confirmed' || params.status === 'excluded' ? params.status as string : 'candidate',
+      mine: effectiveMine(override, owner, task, terms),
+      mineOverride: override,
+      sourceRef: '手动添加',
+      rawText: task,
+      note: typeof params.note === 'string' ? params.note.trim() : '',
+      stage: typeof params.stage === 'string' ? params.stage.trim() : '',
+      platform: typeof params.platform === 'string' ? params.platform.trim() : '',
+      nature: typeof params.nature === 'string' ? params.nature.trim() : '',
+      prerequisite: typeof params.prerequisite === 'string' ? params.prerequisite.trim() : '',
+      wave: typeof params.wave === 'string' ? params.wave.trim() : '',
+      complexity: typeof params.complexity === 'string' ? params.complexity.trim() : '',
+      deadline: typeof params.deadline === 'string' ? params.deadline.trim() : '',
+      estimatedDays: typeof params.estimatedDays === 'string' ? params.estimatedDays.trim() : '',
+      linkedItems: typeof params.linkedItems === 'string' ? params.linkedItems.trim() : '',
+      deliveryNote: typeof params.deliveryNote === 'string' ? params.deliveryNote.trim() : '',
+      checklist: Array.isArray(params.checklist) ? params.checklist.filter((entry): entry is string => typeof entry === 'string') : [],
+    }
+    scheduleItems.push(item)
+    doc.updatedAt = now
+    return delay(clone(item))
+  }
+  if (method === 'updateScheduleItem') {
+    const id = typeof params.id === 'string' ? params.id : ''
+    const item = scheduleItems.find((entry) => entry.id === id)
+    if (!item) return Promise.reject(new Error('这条排期条目不存在或已被删除'))
+    const terms = scheduleTerms()
+    if (typeof params.task === 'string') {
+      const task = params.task.trim()
+      if (!task) return Promise.reject(new Error('任务内容不能为空'))
+      item.task = task
+    }
+    if (typeof params.project === 'string') item.project = params.project.trim()
+    if (typeof params.module === 'string') item.module = params.module.trim()
+    if (typeof params.owner === 'string') item.owner = params.owner.trim()
+    if (typeof params.weekStart === 'string') item.weekStart = params.weekStart.trim()
+    if (typeof params.weekEnd === 'string') item.weekEnd = params.weekEnd.trim()
+    if (typeof params.weekLabel === 'string') item.weekLabel = params.weekLabel.trim()
+    if (typeof params.status === 'string') item.status = params.status === 'confirmed' || params.status === 'excluded' ? params.status : 'candidate'
+    if (typeof params.mineOverride === 'number') item.mineOverride = params.mineOverride === 1 || params.mineOverride === -1 ? params.mineOverride : 0
+    if (typeof params.note === 'string') item.note = params.note.trim()
+    if (typeof params.stage === 'string') item.stage = params.stage.trim()
+    if (typeof params.platform === 'string') item.platform = params.platform.trim()
+    if (typeof params.nature === 'string') item.nature = params.nature.trim()
+    if (typeof params.prerequisite === 'string') item.prerequisite = params.prerequisite.trim()
+    if (typeof params.wave === 'string') item.wave = params.wave.trim()
+    if (typeof params.complexity === 'string') item.complexity = params.complexity.trim()
+    if (typeof params.deadline === 'string') item.deadline = params.deadline.trim()
+    if (typeof params.estimatedDays === 'string') item.estimatedDays = params.estimatedDays.trim()
+    if (typeof params.linkedItems === 'string') item.linkedItems = params.linkedItems.trim()
+    if (typeof params.deliveryNote === 'string') item.deliveryNote = params.deliveryNote.trim()
+    if (Array.isArray(params.checklist)) item.checklist = params.checklist.filter((entry): entry is string => typeof entry === 'string')
+    item.mine = effectiveMine(item.mineOverride, item.owner, item.rawText, terms)
+    item.updatedAt = Math.floor(Date.now() / 1000)
+    return delay(clone(item))
+  }
+  if (method === 'deleteScheduleItem') {
+    const id = typeof params.id === 'string' ? params.id : ''
+    const exists = scheduleItems.some((item) => item.id === id)
+    scheduleItems = scheduleItems.filter((item) => item.id !== id)
+    return delay(exists)
+  }
+  if (method === 'listNextWeekPlanCandidates') {
+    const since = typeof params.since === 'string' ? params.since : ''
+    const until = typeof params.until === 'string' ? params.until : ''
+    const target = nextWeekRange(since, until)
+    const terms = scheduleTerms()
+    const activeDocs = new Map(scheduleDocs.filter((doc) => doc.status === 'active').map((doc) => [doc.id, doc]))
+    const matched: ScheduleItem[] = []
+    const pending: ScheduleItem[] = []
+    for (const raw of scheduleItems) {
+      const doc = activeDocs.get(raw.docId)
+      if (!doc || raw.status === 'excluded') continue
+      const item = clone(raw)
+      item.docTitle = doc.title
+      item.mine = effectiveMine(item.mineOverride, item.owner, item.rawText, terms)
+      if (!item.mine) continue
+      if (!item.weekStart || !item.weekEnd) pending.push(item)
+      else if (item.weekStart <= target.end && item.weekEnd >= target.start) matched.push(item)
+    }
+    const result: PlanCandidates = {
+      targetStart: target.start,
+      targetEnd: target.end,
+      matched,
+      pending,
+      authorTerms: terms,
+    }
+    return delay(result)
   }
   return Promise.reject(new Error(`fixture 不支持 ${method}`))
 }

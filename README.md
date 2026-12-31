@@ -1,6 +1,6 @@
 # WeekPane
 
-文溯（yebian）的独立日报 / 周报插件：选择一个或多个本地 Git 项目（最多 8 个），按天生成日报、按周期生成周报，把 Git 提交与会议需求、遗留方案等必须包含信息取并集，并把所有日报和周报统一归档到本机报告库。
+文溯（yebian）的独立日报 / 周报插件：选择一个或多个本地 Git 项目（最多 8 个），按天生成日报、按周期生成周报，把 Git 提交与会议需求、遗留方案等必须包含信息取并集，从长期累积的排期池归纳「下周计划」，并把所有日报和周报统一归档到报告库。
 
 WeekPane 的界面和构建完全独立于文溯主仓库；但它是**宿主适配型插件**，运行还依赖文溯里的 `weekpane` RPC、统一的 `pane:` 面板协议和 `workbench` 面板上下文，不能只把前端站点装进任意网页里使用。宿主契约见 [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md)。
 
@@ -14,11 +14,13 @@ WeekPane 的界面和构建完全独立于文溯主仓库；但它是**宿主适
 - 噪声控制：作者筛选、排除 merge、排除机器人提交、生成前逐条排除。
 - 证据审查：按天/分支查看提交、文件、增删行和 `E1...En` 证据编号。
 - 双产物：公司周报短版按业务栏目分组，以“栏目 + 1、2、3”输出编号条目；完整版保留本周重点、风险、下周计划与证据索引。
+- 排期池：长期累积官方排期文档（Excel/CSV、文本/Markdown、PDF、图片 OCR 与粘贴文本），导入前先预览、可逐条编辑负责人/项目/模块/日期/状态后再入库；支持搜索、全部/生效/归档筛选、文档改名、归档/恢复与删除。「我的部分」复用作者筛选（如 `念前、陈亮衡`），并可在导入预览或任务行内手动「算作我的 / 不算我的 / 自动」。
+- 下周计划：周报节点 02 按当前周期自动算出目标下周，列出排期池中属于“我的部分”的 `matched` 候选（首次默认全选）与折叠的 `pending` 待定条目（默认不选），可勾选或清空；「下周计划」独立于 Git 完成事项，出现在公司短版、完整归档、HTML 笔记和纯文本复制中，日报不生成计划。历史周报保存生成当时的计划快照，打开时可恢复。
 - 周报整合日报：周期内的日报自动列出并默认并入，可逐份勾选；宿主读取报告库里最新调整过的日报 Markdown，避免修改后仍用旧稿。
 - 证据约束：完成事项和风险必须引用真实提交；无有效证据的模型条目会被丢弃，整份失败时回退本地草稿。
 - 短版可直接编辑、复制整段；完整版可复制、下载 Markdown/HTML 笔记，或直接保存到笔记库的指定文件夹（宿主生成 front matter 和 id，同名自动加序号）。
 - 一键复制：日报成稿和完整归档的产物工具栏提供「一键复制」，导出可直接粘贴的纯文本正文（标题、摘要、章节与编号条目），不含 Markdown 标记、元数据行、证据编号和证据索引；复制内容跟随最新手改 Markdown。
-- 报告库：宿主把日报和周报按文件保存在本机报告库，不再截断到最近 20 份；支持类型/分组/关键词筛选、置顶、编辑标题与标签、在线修改 Markdown 和自动保存。
+- 报告库：宿主把日报和周报统一保存在报告库（SQLite `weekpane_reports` 表，随文溯同步），不再截断到最近 20 份；支持类型/分组/关键词筛选、置顶、编辑标题与标签、在线修改 Markdown 和自动保存。
 - 画布工作流：输入范围 → 内容补充 → 生成 → 产物四个节点排在同一块点阵画布上，SVG 贝塞尔连线连接到节点端口；左侧流程栏可收起成 60px 轨道（窄屏变为顶部步骤条），生成时三条连线流动、生成与产物节点高亮并显示进度。
 
 ## 仓库定位
@@ -113,31 +115,39 @@ ZIP 顶层必须是 `weekpane.workbench/`，不能多套一层目录；目录名
 文溯需要提供 `weekpane_rpc`、`weekpane_pick_repo`，并在 `src/lib/pluginCapabilities.ts` 中注册以下能力与方法：
 
 ```text
-week.read: listRecent, inspect, scan, pickRepo,
+week.read: listRecent, listSelected, saveSelection, getAuthorFilter, saveAuthorFilter,
+           inspect, scan, pickRepo, pickRepos,
+           pickScheduleFiles, previewScheduleImport, saveScheduleSource,
+           listScheduleSources, getScheduleSource, updateScheduleSource,
+           deleteScheduleSource, createScheduleItem, updateScheduleItem,
+           deleteScheduleItem, listNextWeekPlanCandidates,
            listReports, loadReport, deleteReport, saveReportDraft, updateReportMeta
 week.ai:   generate
 week.archive: listFolders, saveArchive
 ```
 
-`week.read` 需要 `git:read`，`week.ai` 需要 `git:read` + `ai:use`，`week.archive` 需要 `git:read` + `notes:write:week`。具体请求、权限和主题消息见 [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md)。
+`week.read` 需要 `git:read`，`week.ai` 需要 `git:read` + `ai:use`，`week.archive` 需要 `git:read` + `notes:write:week`。其中 `pickScheduleFiles` 由宿主单独的原生命令 `weekpane_pick_schedule_files` 处理，其余方法走既有 `weekpane_rpc`。具体请求、权限和主题消息见 [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md)。
 
 ## 本地数据
 
-日报与周报由宿主统一归档，不进入插件 iframe 的 `localStorage`：
+日报与周报由宿主统一归档到 `yebian.sqlite` 的 `weekpane_reports` 表（整份记录存于 `record_json`），不进入插件 iframe 的 `localStorage`，并随文溯同步体系跨设备同步（行级 LWW，删除走墓碑）：
 
 ```text
-%APPDATA%\com.yebian.notes\weekpane\library\<report-id>.json
+%APPDATA%\com.yebian.notes\yebian.sqlite  →  weekpane_reports
+                                             weekpane_schedule_docs / weekpane_schedule_items
 ```
 
-旧版 `reports.json` 启动时会自动迁移到 `library/`，原文件保留为 `reports.legacy.json`。最近项目列表保存在同目录的 `recent.json`。这些数据只在本机，不参与文溯同步。
+旧版 `reports.json` 和 `weekpane/library/*.json` 首次启动时自动迁入数据库，原文件分别保留为 `reports.legacy.json` 与 `weekpane/library.migrated/`；迁移只执行一次，删除过的记录不会被旧文件复活。排期池的文档与条目同样保存在 `yebian.sqlite` 的 `weekpane_schedule_docs` / `weekpane_schedule_items` 两张表中，随文溯同步体系跨设备同步（行级 LWW）；删除排期文档不会改写历史周报里已保存的 `planItems` 快照。最近项目列表和用户当前选中的项目（`selection`，通过 `listSelected` / `saveSelection` 读写）保存在 `weekpane/recent.json`；作者筛选（`authorFilter`，通过 `getAuthorFilter` / `saveAuthorFilter` 读写）也保存在同一个文件里，支持用 `、`、`,`、`;` 或 `|` 分隔多个作者名/邮箱，旧文件没有该字段时继续跟随主项目的 `git config user.name`。插件运行的回环端口每次启动都会变化，所以项目选择和作者筛选必须由宿主保存，不能只放在 `localStorage`。这些本机配置不参与跨设备同步。
 
 ## 诚实边界
 
 - Git 提交不等于完整工作。测试是否通过、是否上线、验收结论和用户反馈必须在「必须包含」里人工提供；这些内容会标明“补充”，不冒充 Git 证据。
 - 模型条目通过证据校验只代表引用的提交存在，不代表总结一定正确，仍需人读一遍。
-- 支持最多 8 个项目合并扫描；项目目前按加入顺序串行扫描，不做作者别名、Word/PDF 和团队协作。
+- 支持最多 8 个项目合并扫描；项目目前按加入顺序串行扫描；作者筛选支持在「作者」里用 `、` 等分隔多个字面量名字或邮箱，不做自动身份归并和团队协作。
+- 排期池导入支持 `.xlsx/.xlsm`、`.csv/.tsv`、`.txt/.md`、`.pdf` 与图片（Windows 本地 OCR）；旧 `.xls` 需另存为 `.xlsx`，Word 文档暂不支持。图片 OCR 结果可能错漏，入库前请在预览里核对修正；单文件上限 20 MB，单文档最多 400 条。
+- 下周计划来自排期池中属于“我的部分”的条目（单次最多纳入 24 条），与 Git 提交的完成事项分开归纳；真实模型是否按提示词生成 `planRefs` 仍需在配置模型后人工验收，模型漏选的已勾选条目会由宿主确定性补入。
 - 直接保存只写当前笔记库内已存在的文件夹；文件名自动去重，front matter 和 id 由宿主生成。下载按钮仍保留，用于把文件带到别的笔记库。
-- 报告库只在本机，没有云端归档或同步；删除报告库记录不会删除已经导出到笔记库的文件。文溯插件页只检查 Release 版本，不会自动下载或安装。
+- 报告库随文溯同步跨设备同步，但同一份报告两端并发编辑是整行 LWW（不合并字段），输出版本进入 `sync_conflicts`；删除报告库记录不会删除已经导出到笔记库的文件。文溯插件页只检查 Release 版本，不会自动下载或安装。
 - 真实 AI 成稿取决于本机是否已配置可用的模型和 API Key。
 
 ## 发布

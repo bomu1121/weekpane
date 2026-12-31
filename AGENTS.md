@@ -50,7 +50,7 @@ cargo test --locked --lib --no-default-features plugins::tests
 
 - 没有配置真实模型 Key 时，不要声称 AI 成稿端到端通过；`?fixture` 只验证界面。
 - 证据校验只代表引用提交存在，不代表总结正确。
-- 日报、周报保存在本机报告库，不参与文溯同步；旧版 `reports.json` 会自动迁移。
-- 支持最多 8 个项目合并成一份周报；项目按加入顺序串行扫描，不做作者别名、Word/PDF、团队协作。
+- 日报、周报保存到宿主 `yebian.sqlite` 的 `weekpane_reports` 表并参与文溯同步；最近项目/项目选择是本机路径，留在 `weekpane/recent.json` 不同步；旧版 `reports.json` 与 `weekpane/library/*.json` 会自动迁移。
+- 支持最多 8 个项目合并成一份周报；项目按加入顺序串行扫描；作者筛选支持在「作者」里用 `、` 等分隔多个字面量名字或邮箱，不做自动身份归并、Word/PDF、团队协作。
 
 交付验收按 `docs/ACCEPTANCE.md` 执行；没有跑过的项写“未验证”，不要写“应该可以”。

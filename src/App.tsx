@@ -3,6 +3,7 @@ import type {
   ArchiveFormat,
   DateRange,
   GenerateResult,
+  PlanCandidates,
   RangePreset,
   RecentRepo,
   ReportKind,
@@ -11,12 +12,15 @@ import type {
   RepoInfo,
   SavedArchive,
   ScanResult,
+  ScheduleDocSummary,
 } from './types'
 import { WorkflowPane } from './components/WorkflowPane'
 import { EvidencePane } from './components/EvidencePane'
 import { LibraryPane } from './components/LibraryPane'
-import { BookIcon, CalendarIcon, FileIcon, PanelIcon, RefreshIcon } from './components/Icons'
-import { fixtureMode, rpc, signalPainted, startTransport } from './lib/transport'
+import { SchedulePane } from './components/SchedulePane'
+import { WorkspaceNav } from './components/WorkspaceNav'
+import { PanelIcon, RefreshIcon } from './components/Icons'
+import { fixtureMode, rpc, signalHydrated, signalPainted, startTransport } from './lib/transport'
 import { copyText } from './lib/clipboard'
 import { localDate, rangeLabel, resolveDayRange, resolveRange } from './lib/dates'
 import { renderBriefBody, renderHtmlNote, renderMarkdown, renderReportText, stripDailyPlanMarkdown } from './lib/report'
@@ -27,13 +31,24 @@ const LAST_REPOS = 'weekpane.last-repos'
 const ARCHIVE_FOLDER = 'weekpane.archive-folder'
 const ARCHIVE_FORMAT = 'weekpane.archive-format'
 
-type Workspace = ReportKind | 'library'
+type Workspace = ReportKind | 'library' | 'schedule'
 
 function defaultCustom(): { since: string; until: string } {
   const now = new Date()
   const until = localDate(now)
   const sinceDate = new Date(now.getTime() - 6 * 86_400_000)
   return { since: localDate(sinceDate), until }
+}
+
+function calendarDay(value: string): string {
+  const matched = value.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/)
+  return matched ? `${matched[1]}-${matched[2]}-${matched[3]}` : value
+}
+
+function scanMatchesRange(scan: ScanResult | null, range: DateRange): boolean {
+  return Boolean(scan)
+    && calendarDay(scan!.since) === calendarDay(range.since)
+    && calendarDay(scan!.until) === calendarDay(range.until)
 }
 
 function placeholderScan(range: DateRange, name = '手动记录'): ScanResult {
@@ -64,12 +79,17 @@ export function App() {
   const [workspace, setWorkspace] = useState<Workspace>('weekly')
   const [recent, setRecent] = useState<RecentRepo[]>([])
   const [reports, setReports] = useState<ReportSummary[]>([])
+  const [scheduleDocs, setScheduleDocs] = useState<ScheduleDocSummary[]>([])
+  const [planCandidates, setPlanCandidates] = useState<PlanCandidates | null>(null)
+  const [selectedPlanIds, setSelectedPlanIds] = useState<Set<string>>(new Set())
+  const [planRefreshTick, setPlanRefreshTick] = useState(0)
   const [repos, setRepos] = useState<RepoInfo[]>([])
   const [preset, setPreset] = useState<RangePreset>('last-week')
   const [customSince, setCustomSince] = useState(initial.since)
   const [customUntil, setCustomUntil] = useState(initial.until)
   const [reportDate, setReportDate] = useState(localDate(new Date()))
   const [author, setAuthor] = useState('')
+  const [authorCustom, setAuthorCustom] = useState(false)
   const [excludeMerges, setExcludeMerges] = useState(false)
   const [excludeBots, setExcludeBots] = useState(true)
   const [tone, setTone] = useState<'standard' | 'concise' | 'detailed'>('standard')
@@ -88,6 +108,8 @@ export function App() {
   const [generating, setGenerating] = useState(false)
   const [progress, setProgress] = useState<{ percent: number; message: string } | null>(null)
   const generateAbort = useRef<AbortController | null>(null)
+  const scanRequestRef = useRef(0)
+  const authorSaveTimer = useRef<number | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [evidenceOpen, setEvidenceOpen] = useState(false)
@@ -101,6 +123,9 @@ export function App() {
   const [archiveSaved, setArchiveSaved] = useState<SavedArchive | null>(null)
   const [archiveError, setArchiveError] = useState('')
   const savedDraftRef = useRef({ id: '', markdown: '', brief: '' })
+  const planScopeRef = useRef('')
+  const knownCandidateIdsRef = useRef<Set<string>>(new Set())
+  const pendingPlanRestoreRef = useRef<string[] | null>(null)
   const repo = repos[0] || null
 
   const workbenchKind: ReportKind = workspace === 'daily' ? 'daily' : 'weekly'
@@ -131,6 +156,15 @@ export function App() {
     [eligibleDailies, excludedDailyIds],
   )
 
+  const selectedScheduleIds = useMemo(() => {
+    if (!planCandidates) return []
+    return [...planCandidates.matched, ...planCandidates.pending]
+      .filter((item) => selectedPlanIds.has(item.id))
+      .map((item) => item.id)
+  }, [planCandidates, selectedPlanIds])
+
+  const planAuthorTerms = planCandidates?.authorTerms || []
+
   const displayScan: ScanResult | null = useMemo(() => {
     if (scan) return scan
     if (workspace === 'daily' || generating || (result && resultKind === workspace)) {
@@ -146,6 +180,38 @@ export function App() {
 
   function upsertReport(summary: ReportSummary): void {
     setReports((current) => [summary, ...current.filter((item) => item.id !== summary.id)])
+  }
+
+  async function loadScheduleDocs(): Promise<void> {
+    try {
+      const list = await rpc.listScheduleSources()
+      setScheduleDocs(list)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  async function handleScheduleChanged(): Promise<void> {
+    await loadScheduleDocs()
+    setPlanRefreshTick((value) => value + 1)
+  }
+
+  function togglePlan(id: string, selected: boolean): void {
+    setSelectedPlanIds((current) => {
+      const next = new Set(current)
+      if (selected) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  function selectAllPlans(): void {
+    if (!planCandidates) return
+    setSelectedPlanIds(new Set(planCandidates.matched.map((item) => item.id)))
+  }
+
+  function clearPlans(): void {
+    setSelectedPlanIds(new Set())
   }
 
   function scanParamsFor(paths: string[], authorValue = author, dateRange: DateRange = range) {
@@ -186,11 +252,42 @@ export function App() {
       .catch(() => {})
   }
 
+  // The bundled panel runs on a loopback origin that changes on every app
+  // launch, so localStorage only lasts for this window. The host keeps the
+  // real selection in weekpane/recent.json; localStorage stays as a
+  // same-session fallback for hosts that predate listSelected/saveSelection.
+  function cacheSelection(paths: string[]): void {
+    if (paths.length) {
+      localStorage.setItem(LAST_REPO, paths[0])
+      localStorage.setItem(LAST_REPOS, JSON.stringify(paths))
+    } else {
+      localStorage.removeItem(LAST_REPO)
+      localStorage.removeItem(LAST_REPOS)
+    }
+  }
+
+  function rememberSelection(paths: string[]): void {
+    cacheSelection(paths)
+    if (!fixtureMode) void rpc.saveSelection(paths).catch(() => {})
+  }
+
+  function applyAuthor(next: string, persist: boolean): void {
+    setAuthor(next)
+    if (!persist) return
+    setAuthorCustom(true)
+    if (authorSaveTimer.current !== null) window.clearTimeout(authorSaveTimer.current)
+    authorSaveTimer.current = window.setTimeout(() => {
+      authorSaveTimer.current = null
+      void rpc.saveAuthorFilter(next).catch(() => {})
+    }, 300)
+  }
+
   async function scanFor(
     paths: string[],
     authorValue = author,
     dateRange: DateRange = range,
   ): Promise<void> {
+    const requestId = ++scanRequestRef.current
     setBusy(true)
     setError('')
     setHighlight('')
@@ -200,6 +297,7 @@ export function App() {
         return
       }
       const data = await rpc.scan(scanParamsFor(paths, authorValue, dateRange))
+      if (requestId !== scanRequestRef.current) return
       setScan(data)
       setExcluded(new Set())
       setResult(null)
@@ -210,9 +308,11 @@ export function App() {
       setEditing(false)
       setArchiveSaved(null)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      if (requestId === scanRequestRef.current) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      }
     } finally {
-      setBusy(false)
+      if (requestId === scanRequestRef.current) setBusy(false)
     }
   }
 
@@ -237,15 +337,14 @@ export function App() {
           : [...repos, info])
         : [info]
       const previous = repos[0]
-      let nextAuthor = add ? author : info.author
-      if (add && next.length > 1 && previous && nextAuthor === previous.author && info.author !== previous.author) {
+      let nextAuthor = (authorCustom || add) ? author : info.author
+      if (!authorCustom && add && next.length > 1 && previous && nextAuthor === previous.author && info.author !== previous.author) {
         nextAuthor = ''
       }
       setRepos(next)
       setRecent(info.recent)
       setAuthor(nextAuthor)
-      localStorage.setItem(LAST_REPO, next[0].path)
-      localStorage.setItem(LAST_REPOS, JSON.stringify(next.map((item) => item.path)))
+      rememberSelection(next.map((item) => item.path))
       await scanFor(next.map((item) => item.path), nextAuthor, currentDateRange())
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -288,14 +387,13 @@ export function App() {
       const previous = repos[0]
       let nextAuthor = author
       const added = lastInfo as RepoInfo
-      if (next.length > 1 && previous && nextAuthor === previous.author && added.author !== previous.author) {
+      if (!authorCustom && next.length > 1 && previous && nextAuthor === previous.author && added.author !== previous.author) {
         nextAuthor = ''
       }
       setRepos(next)
       setRecent(added.recent)
       setAuthor(nextAuthor)
-      localStorage.setItem(LAST_REPO, next[0].path)
-      localStorage.setItem(LAST_REPOS, JSON.stringify(next.map((item) => item.path)))
+      rememberSelection(next.map((item) => item.path))
       if (failures.length) flash(`部分目录未添加：${failures.join('；')}`)
       await scanFor(next.map((item) => item.path), nextAuthor, currentDateRange())
     } catch (cause) {
@@ -320,6 +418,15 @@ export function App() {
     void scanFor(repos.map((item) => item.path), author, nextRange)
   }
 
+  function chooseCustomDate(since: string, until: string): void {
+    setCustomSince(since)
+    setCustomUntil(until)
+    if (!repos.length || !since || !until) return
+    const nextRange = resolveRange('custom', since, until)
+    if (new Date(nextRange.since).getTime() > new Date(nextRange.until).getTime()) return
+    void scanFor(repos.map((item) => item.path), author, nextRange)
+  }
+
   function chooseReportDate(next: string): void {
     setReportDate(next || localDate(new Date()))
     if (!repos.length) return
@@ -330,16 +437,13 @@ export function App() {
     const removed = repos.find((item) => item.path === path)
     const next = repos.filter((item) => item.path !== path)
     setRepos(next)
-    localStorage.setItem(LAST_REPOS, JSON.stringify(next.map((item) => item.path)))
+    rememberSelection(next.map((item) => item.path))
     if (next[0]) {
-      localStorage.setItem(LAST_REPO, next[0].path)
-      const nextAuthor = removed && author === removed.author ? next[0].author : author
+      const nextAuthor = !authorCustom && removed && author === removed.author ? next[0].author : author
       setAuthor(nextAuthor)
       void scanFor(next.map((item) => item.path), nextAuthor, currentDateRange())
     } else {
-      setAuthor('')
-      localStorage.removeItem(LAST_REPO)
-      localStorage.removeItem(LAST_REPOS)
+      if (!authorCustom) setAuthor('')
       void scanFor([])
     }
   }
@@ -348,8 +452,8 @@ export function App() {
     if (next === workspace) return
     persistActiveDraft()
     setEvidenceOpen(false)
-    if (next === 'library') {
-      setWorkspace('library')
+    if (next === 'library' || next === 'schedule') {
+      setWorkspace(next)
       return
     }
     setWorkspace(next)
@@ -369,9 +473,14 @@ export function App() {
   }
 
   async function generate(): Promise<void> {
-    if (workspace === 'library' || generating || busy) return
+    if (workspace === 'library' || workspace === 'schedule' || generating || busy) return
     const kindNow = workspace
     const currentRange = range
+    if (repos.length && !scanMatchesRange(scan, currentRange)) {
+      setError('统计周期已变化，请等待重新扫描完成后再生成。')
+      return
+    }
+    pendingPlanRestoreRef.current = null
     const controller = new AbortController()
     generateAbort.current = controller
     setGenerating(true)
@@ -387,13 +496,29 @@ export function App() {
           kind: kindNow,
           reportDate: kindNow === 'daily' ? reportDate : '',
           dailyIds: kindNow === 'weekly' ? includedDailyIds : [],
+          scheduleItemIds: kindNow === 'weekly' ? selectedScheduleIds : [],
         },
         {
           signal: controller.signal,
           onProgress: (item) => setProgress({ percent: item.percent, message: item.message }),
         },
       )
-      const renderScan = scan || placeholderScan(currentRange, kindNow === 'daily' ? '手动记录' : '日报整合')
+      // The host rescans with the exact request above before generating.
+      // Render the draft against that persisted scan so its period, counts,
+      // evidence and plan all describe the same report.
+      let generatedScan: ScanResult | null = null
+      if (data.historyId) {
+        try {
+          generatedScan = (await rpc.loadReport(data.historyId)).scan
+        } catch {
+          generatedScan = null
+        }
+      }
+      const renderScan = generatedScan
+        ?? (scan && scanMatchesRange(scan, currentRange) ? scan : placeholderScan(
+          currentRange,
+          kindNow === 'daily' ? '手动记录' : '日报整合',
+        ))
       const nextMarkdown = renderMarkdown(data, renderScan, kindNow, reportDate)
       const nextBrief = kindNow === 'weekly' ? renderBriefBody(data.report) : ''
       setResult(data)
@@ -477,7 +602,11 @@ export function App() {
 
   function downloadHtmlNote(): void {
     if (!result || !displayScan) return
-    const kindNow = workspace === 'library' ? (resultKind || 'weekly') : workspace
+    const kindNow: ReportKind = workspace === 'daily'
+      ? 'daily'
+      : workspace === 'weekly'
+        ? 'weekly'
+        : (resultKind || 'weekly')
     const name = kindNow === 'daily'
       ? `日报-${reportDate || displayScan.since.slice(0, 10)}-HTML笔记.md`
       : `${repo?.name || 'weekpane'}-周报-${displayScan.since.slice(0, 10)}-HTML笔记.md`
@@ -543,7 +672,11 @@ export function App() {
 
   async function saveArchive(): Promise<void> {
     if (!result || !displayScan) return
-    const kindNow = workspace === 'library' ? (resultKind || 'weekly') : workspace
+    const kindNow: ReportKind = workspace === 'daily'
+      ? 'daily'
+      : workspace === 'weekly'
+        ? 'weekly'
+        : (resultKind || 'weekly')
     setArchiveSaving(true)
     setArchiveError('')
     try {
@@ -625,6 +758,7 @@ export function App() {
   }
 
   async function openReport(id: string): Promise<void> {
+    scanRequestRef.current += 1
     setBusy(true)
     setError('')
     try {
@@ -646,6 +780,7 @@ export function App() {
         }))
       setRepos(restoredRepos)
       if (kindNow === 'daily') {
+        pendingPlanRestoreRef.current = null
         setWorkspace('daily')
         setReportDate(date)
       } else {
@@ -664,8 +799,15 @@ export function App() {
         setPreset('custom')
         setCustomSince(start)
         setCustomUntil(end)
+        pendingPlanRestoreRef.current = (record.planItems || []).map((item) => item.id)
+        setPlanRefreshTick((value) => value + 1)
+      }
+      if (authorSaveTimer.current !== null) {
+        window.clearTimeout(authorSaveTimer.current)
+        authorSaveTimer.current = null
       }
       setAuthor(record.author)
+      setAuthorCustom(true)
       setExcludeMerges(record.excludeMerges)
       setExcludeBots(record.excludeBots)
       setTone(record.tone === 'concise' || record.tone === 'detailed' ? record.tone : 'standard')
@@ -694,8 +836,7 @@ export function App() {
       setOutputMode(kindNow === 'weekly' ? 'brief' : 'archive')
       setHighlight('')
       if (restoredRepos.length) {
-        localStorage.setItem(LAST_REPO, restoredRepos[0].path)
-        localStorage.setItem(LAST_REPOS, JSON.stringify(restoredRepos.map((item) => item.path)))
+        rememberSelection(restoredRepos.map((item) => item.path))
       }
       flash(`已打开 ${record.repoName || record.title} 的${kindNow === 'daily' ? '日报' : '周报'}`)
     } catch (cause) {
@@ -734,30 +875,93 @@ export function App() {
   }, [workspace, outputMode, foldersLoaded])
 
   useEffect(() => {
+    if (workspace !== 'weekly') return
+    let cancelled = false
+    setPlanCandidates(null)
+    void rpc.listNextWeekPlanCandidates({ since: range.since, until: range.until })
+      .then((data) => {
+        if (cancelled) return
+        const scopeKey = `${data.targetStart}|${data.targetEnd}`
+        const allIds = [...data.matched, ...data.pending].map((item) => item.id)
+        const available = new Set(allIds)
+        const pendingRestore = pendingPlanRestoreRef.current
+        pendingPlanRestoreRef.current = null
+        setPlanCandidates(data)
+        setSelectedPlanIds((previous) => {
+          if (pendingRestore !== null) {
+            const restored = new Set(pendingRestore)
+            planScopeRef.current = scopeKey
+            knownCandidateIdsRef.current = available
+            return new Set(allIds.filter((id) => restored.has(id)))
+          }
+          if (planScopeRef.current !== scopeKey) {
+            planScopeRef.current = scopeKey
+            knownCandidateIdsRef.current = available
+            return new Set(data.matched.map((item) => item.id))
+          }
+          const known = knownCandidateIdsRef.current
+          const next = new Set([...previous].filter((id) => available.has(id)))
+          for (const item of data.matched) {
+            if (!known.has(item.id)) next.add(item.id)
+          }
+          knownCandidateIdsRef.current = available
+          return next
+        })
+      })
+      .catch((cause) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [workspace, range.since, range.until, planRefreshTick])
+
+  useEffect(() => {
     const stop = startTransport()
+    // The topbar and workflow canvas are complete on this first commit;
+    // boot data only fills the local loading states below.
+    signalPainted()
+    setBusy(true)
     const boot = async () => {
       try {
-        const [list, history] = await Promise.all([
+        const [list, history, storedAuthor, scheduleList] = await Promise.all([
           rpc.listRecent(),
           rpc.listReports().catch(() => [] as ReportSummary[]),
+          rpc.getAuthorFilter().catch(() => null),
+          rpc.listScheduleSources().catch(() => [] as ScheduleDocSummary[]),
         ])
         setRecent(list)
         setReports(history)
-        // The bundled plugin is served from a loopback port that changes on
-        // every app launch, so localStorage is only a same-session shortcut.
+        setScheduleDocs(scheduleList)
         let savedPaths: string[] = []
         if (fixtureMode) {
           savedPaths = ['D:\\Develop\\yebian']
         } else {
+          // Prefer the selection persisted by the host. Only when the host
+          // does not know the method (older app build) fall back to the
+          // same-session localStorage shortcut.
+          let hostSelection: string[] | null = null
           try {
-            const parsed = JSON.parse(localStorage.getItem(LAST_REPOS) || '[]')
-            if (Array.isArray(parsed)) savedPaths = parsed.filter((item): item is string => typeof item === 'string')
+            const response = await rpc.listSelected()
+            if (Array.isArray(response)) {
+              hostSelection = response.filter((item): item is string => typeof item === 'string')
+            }
           } catch {
-            savedPaths = []
+            hostSelection = null
           }
-          if (!savedPaths.length) {
-            const fallback = localStorage.getItem(LAST_REPO) || list[0]?.path || ''
-            if (fallback) savedPaths = [fallback]
+          if (hostSelection) {
+            savedPaths = hostSelection
+          } else {
+            try {
+              const parsed = JSON.parse(localStorage.getItem(LAST_REPOS) || '[]')
+              if (Array.isArray(parsed)) savedPaths = parsed.filter((item): item is string => typeof item === 'string')
+            } catch {
+              savedPaths = []
+            }
+            if (!savedPaths.length) {
+              const fallback = localStorage.getItem(LAST_REPO) || list[0]?.path || ''
+              if (fallback) savedPaths = [fallback]
+            }
           }
         }
         const loaded: RepoInfo[] = []
@@ -771,24 +975,32 @@ export function App() {
         }
         if (loaded.length) {
           const primary = loaded[0]
+          const savedAuthor = typeof storedAuthor === 'string' ? storedAuthor : null
+          const initialAuthor = savedAuthor !== null ? savedAuthor : primary.author
           setRepos(loaded)
           setRecent(loaded[loaded.length - 1].recent)
-          setAuthor(primary.author)
-          localStorage.setItem(LAST_REPO, primary.path)
-          localStorage.setItem(LAST_REPOS, JSON.stringify(loaded.map((item) => item.path)))
-          if (failed.length) setError(`${failed.length} 个上次使用的项目已无法打开，已跳过。`)
+          setAuthor(initialAuthor)
+          setAuthorCustom(savedAuthor !== null)
+          // Only mirror this window into localStorage. The host selection is
+          // written when the user actually changes it, so a legacy fallback
+          // (or a project that is temporarily unavailable) is never frozen
+          // into recent.json by simply opening the panel.
+          cacheSelection(loaded.map((item) => item.path))
           await scanFor(
             loaded.map((item) => item.path),
-            primary.author,
+            initialAuthor,
             resolveRange('last-week', initial.since, initial.until),
           )
+          // Set after scanFor: it clears the banner when it starts.
+          if (failed.length) setError(`${failed.length} 个上次使用的项目已无法打开，已跳过。`)
         } else if (failed.length) {
           setError('上次使用的项目已无法打开，请重新选择目录。')
         }
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause))
       } finally {
-        signalPainted()
+        setBusy(false)
+        signalHydrated()
       }
     }
     void boot()
@@ -797,62 +1009,53 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useEffect(() => () => {
+    if (authorSaveTimer.current !== null) window.clearTimeout(authorSaveTimer.current)
+  }, [])
+
   const hasManual = extra.trim().length > 0
+  const scanAligned = !repos.length || scanMatchesRange(scan, range)
   const canGenerate = workspace !== 'library'
+    && workspace !== 'schedule'
     && !busy
     && !generating
+    && scanAligned
     && (Boolean(scan)
       || hasManual
       || (workspace === 'weekly' ? includedDailyIds.length > 0 : false))
   const contextText = workspace === 'library'
     ? `${reports.length} 份已归档`
-    : `${repos.length > 1 ? `${repos[0].name} +${repos.length - 1}` : repo?.name || '未选择项目'} · ${rangeLabel(range)}`
+    : workspace === 'schedule'
+      ? `${scheduleDocs.length} 份排期文档`
+      : `${repos.length > 1 ? `${repos[0].name} +${repos.length - 1}` : repo?.name || '未选择项目'} · ${rangeLabel(range)}`
+  const workspaceTitle = workspace === 'weekly'
+    ? '周报'
+    : workspace === 'daily'
+      ? '日报'
+      : workspace === 'library'
+        ? '报告库'
+        : '排期池'
+  const workspaceNav = (
+    <WorkspaceNav
+      workspace={workspace}
+      reportsCount={reports.length}
+      scheduleCount={scheduleDocs.length}
+      onSelect={switchWorkspace}
+    />
+  )
 
   return (
-    <div class="app-shell">
-      <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark">W</span>
-          <span class="brand-name">WeekPane</span>
-        </div>
-        <nav class="main-nav" role="tablist" aria-label="工作区">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={workspace === 'weekly'}
-            class={`nav-tab ${workspace === 'weekly' ? 'is-active' : ''}`}
-            onClick={() => switchWorkspace('weekly')}
-          >
-            <FileIcon size={14} /><span>周报</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={workspace === 'daily'}
-            class={`nav-tab ${workspace === 'daily' ? 'is-active' : ''}`}
-            onClick={() => switchWorkspace('daily')}
-          >
-            <CalendarIcon size={14} /><span>日报</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={workspace === 'library'}
-            class={`nav-tab ${workspace === 'library' ? 'is-active' : ''}`}
-            onClick={() => switchWorkspace('library')}
-          >
-            <BookIcon size={14} /><span>报告库</span>
-            {reports.length > 0 && <span class="nav-count">{reports.length}</span>}
-          </button>
-        </nav>
-        <div class="topbar-context">
+    <div class={`wf-workbench wf-pane weekpane-shell is-${workspace}`}>
+      <header class="wf-commandbar wp-commandbar">
+        <h1 class="wf-commandbar-title">{workspaceTitle}</h1>
+        <div class="wf-commandbar-context topbar-context">
           <span class="context-repo" title={contextText}>{contextText}</span>
         </div>
-        <div class="topbar-actions">
-          {workspace !== 'library' && scan && (
+        <div class="wf-commandbar-actions topbar-actions">
+          {(workspace === 'weekly' || workspace === 'daily') && scan && (
             <button
               type="button"
-              class="top-action"
+              class="wf-btn wf-btn-ghost top-action"
               title="查看或排除提交证据"
               onClick={() => setEvidenceOpen((value) => !value)}
             >
@@ -860,10 +1063,10 @@ export function App() {
               <span class="top-count">{scan.commits.length - excluded.size}</span>
             </button>
           )}
-          {workspace !== 'library' && (
+          {(workspace === 'weekly' || workspace === 'daily') && (
             <button
               type="button"
-              class="top-action"
+              class="wf-btn wf-btn-ghost top-action"
               onClick={() => void scanFor(repos.map((item) => item.path))}
               disabled={!repos.length || busy}
             >
@@ -874,7 +1077,7 @@ export function App() {
       </header>
 
       {generating && (
-        <div class="app-banner is-progress" role="status" aria-live="polite">
+        <div class="app-banner is-progress is-floating" role="status" aria-live="polite">
           <span class="app-progress-label">{progress?.message || (workspace === 'daily' ? '正在生成日报…' : '正在生成周报…')}</span>
           <span class="app-progress-track" aria-hidden="true">
             <i class="app-progress-fill" style={{ width: `${Math.max(2, progress?.percent || 0)}%` }} />
@@ -884,15 +1087,24 @@ export function App() {
         </div>
       )}
       {error && (
-        <div class="app-banner is-error">
+        <div class="app-banner is-error is-floating">
           <span>{error}</span>
           <button type="button" onClick={() => setError('')}>关闭</button>
         </div>
       )}
       {notice && <div class="app-banner is-notice">{notice}</div>}
 
-      {workspace === 'library' ? (
+      {workspace === 'schedule' ? (
+        <SchedulePane
+          nav={workspaceNav}
+          docs={scheduleDocs}
+          authorTerms={planAuthorTerms}
+          onChanged={handleScheduleChanged}
+          onNotify={flash}
+        />
+      ) : workspace === 'library' ? (
         <LibraryPane
+          nav={workspaceNav}
           reports={reports}
           onSummary={upsertReport}
           onDeleted={(id) => {
@@ -903,8 +1115,9 @@ export function App() {
           onNotify={flash}
         />
       ) : (
-        <div class={`workbench ${scan && evidenceOpen ? 'has-evidence' : ''}`}>
+        <>
           <WorkflowPane
+            nav={workspaceNav}
             kind={workbenchKind}
             reportDate={reportDate}
             range={range}
@@ -916,6 +1129,12 @@ export function App() {
             eligibleDailies={eligibleDailies}
             excludedDailyIds={excludedDailyIds}
             includedDailyIds={includedDailyIds}
+            planCandidates={planCandidates}
+            selectedPlanIds={selectedPlanIds}
+            onTogglePlan={togglePlan}
+            onSelectAllPlans={selectAllPlans}
+            onClearPlans={clearPlans}
+            onOpenSchedulePool={() => switchWorkspace('schedule')}
             preset={preset}
             customSince={customSince}
             customUntil={customUntil}
@@ -944,10 +1163,10 @@ export function App() {
             onRecent={(path) => void inspectAndScan(path, true)}
             onRemoveRepo={removeRepo}
             onPreset={choosePreset}
-            onCustomSince={setCustomSince}
-            onCustomUntil={setCustomUntil}
+            onCustomSince={(value) => chooseCustomDate(value, customUntil)}
+            onCustomUntil={(value) => chooseCustomDate(customSince, value)}
             onReportDate={chooseReportDate}
-            onAuthor={setAuthor}
+            onAuthor={(value) => applyAuthor(value, true)}
             onExcludeMerges={setExcludeMerges}
             onExcludeBots={setExcludeBots}
             onTone={setTone}
@@ -989,7 +1208,7 @@ export function App() {
               </div>
             </>
           )}
-        </div>
+        </>
       )}
     </div>
   )

@@ -85,12 +85,12 @@ export function ConfirmDialog({ request, onCancel, onConfirm }: Props) {
         <h3 id="wp-confirm-title">{request.title}</h3>
         {request.detail && <p id="wp-confirm-detail">{request.detail}</p>}
         <footer>
-          <button ref={cancelRef} type="button" class="wp-confirm-btn" onClick={onCancel}>
+          <button ref={cancelRef} type="button" class="wf-btn" onClick={onCancel}>
             {request.cancelLabel ?? '取消'}
           </button>
           <button
             type="button"
-            class={`wp-confirm-btn${request.tone === 'danger' ? ' is-danger' : ' is-primary'}`}
+            class={`wf-btn ${request.tone === 'danger' ? 'wf-btn-danger' : 'wf-btn-primary'}`}
             onClick={onConfirm}
           >
             {request.confirmLabel ?? '确认'}

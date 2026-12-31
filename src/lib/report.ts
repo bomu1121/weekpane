@@ -46,11 +46,12 @@ export function stripDailyPlanMarkdown(markdown: string): string {
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()
 }
 
-function sourceLabels(item: ReportItem): string[] {
+function sourceLabels(item: ReportItem, includePlan = false): string[] {
   const refs = item.sourceRefs || []
   const labels: string[] = []
   if (refs.some((id) => id.startsWith('D'))) labels.push('日报')
   if (refs.some((id) => id.startsWith('M'))) labels.push('补充')
+  if (includePlan && (item.planRefs || []).length) labels.push('排期')
   return labels
 }
 
@@ -121,7 +122,7 @@ interface BriefGroup {
   items: string[]
 }
 
-function resolveBriefGroups(report: WeeklyReport, limit = 12): BriefGroup[] {
+function resolveBriefGroups(report: WeeklyReport, limit = 40): BriefGroup[] {
   const groups: BriefGroup[] = []
   let remaining = limit
   for (const group of report.briefGroups || []) {
@@ -162,12 +163,19 @@ function resolveBriefGroups(report: WeeklyReport, limit = 12): BriefGroup[] {
 }
 
 export function renderBriefBody(report: WeeklyReport): string {
-  return resolveBriefGroups(report)
+  const lines = resolveBriefGroups(report)
     .flatMap((group) => [
       ...(group.heading ? [group.heading] : []),
       ...group.items.map((item, index) => `${index + 1}、${item}`),
     ])
-    .join('\n')
+  const nextSteps = report.nextSteps
+    .map((item) => item.summary.trim())
+    .filter(Boolean)
+  if (nextSteps.length) {
+    lines.push('下周计划')
+    lines.push(...nextSteps.map((item, index) => `${index + 1}、${item}`))
+  }
+  return lines.join('\n')
 }
 
 const REPORT_META_LINE = /^[-*+]\s*(?:日期|统计周期|项目|范围|提交|变更|生成)[：:]/

@@ -4,6 +4,7 @@ import type {
   ArchiveFormat,
   DateRange,
   GenerateResult,
+  PlanCandidates,
   RangePreset,
   RecentRepo,
   ReportItem,
@@ -13,6 +14,7 @@ import type {
   RepoInfo,
   SavedArchive,
   ScanResult,
+  ScheduleItem,
   WeeklyReport,
 } from '../types'
 import { fullDayLabel, localDate, rangeLabel } from '../lib/dates'
@@ -37,7 +39,15 @@ import {
 type NodeKey = 'sources' | 'context' | 'generate' | 'output'
 type ProgressState = { percent: number; message: string } | null
 
+const STEP_ICONS: Record<NodeKey, typeof GitBranchIcon> = {
+  sources: GitBranchIcon,
+  context: EditIcon,
+  generate: SparkIcon,
+  output: FileIcon,
+}
+
 type Props = {
+  nav?: ComponentChildren
   kind: ReportKind
   reportDate: string
   range: DateRange
@@ -49,6 +59,8 @@ type Props = {
   eligibleDailies: ReportSummary[]
   excludedDailyIds: Set<string>
   includedDailyIds: string[]
+  planCandidates: PlanCandidates | null
+  selectedPlanIds: Set<string>
   preset: RangePreset
   customSince: string
   customUntil: string
@@ -88,6 +100,10 @@ type Props = {
   onToggleDaily: (id: string, included: boolean) => void
   onSelectAllDailies: () => void
   onClearDailies: () => void
+  onTogglePlan: (id: string, selected: boolean) => void
+  onSelectAllPlans: () => void
+  onClearPlans: () => void
+  onOpenSchedulePool: () => void
   onGenerate: () => void
   onCancelGenerate: () => void
   onToggleEdit: () => void
@@ -141,16 +157,17 @@ function allReportItems(report: WeeklyReport | undefined, includeNextSteps = tru
   ]
 }
 
-function sourceLabels(item: ReportItem): string[] {
+function sourceLabels(item: ReportItem, includePlan = false): string[] {
   const refs = item.sourceRefs || []
   const labels: string[] = []
   if (refs.some((id) => id.startsWith('D'))) labels.push('日报')
   if (refs.some((id) => id.startsWith('M'))) labels.push('补充')
+  if (includePlan && (item.planRefs || []).length) labels.push('排期')
   return labels
 }
 
 function ItemRefs({ item, onHighlight }: { item: ReportItem; onHighlight: (id: string) => void }) {
-  const labels = sourceLabels(item)
+  const labels = sourceLabels(item, true)
   if (!item.evidenceIds.length && !labels.length) return null
   return (
     <span class="item-refs">
@@ -164,11 +181,50 @@ function ItemRefs({ item, onHighlight }: { item: ReportItem; onHighlight: (id: s
       {labels.length > 0 && (
         <span class="source-chips">
           {labels.map((label) => (
-            <span class={`source-chip ${label === '补充' ? 'is-manual' : 'is-daily'}`} key={label}>{label}</span>
+            <span
+              class={`source-chip ${label === '补充' ? 'is-manual' : label === '日报' ? 'is-daily' : 'is-plan'}`}
+              key={label}
+            >{label}</span>
           ))}
         </span>
       )}
     </span>
+  )
+}
+
+function planWeekText(item: ScheduleItem): string {
+  if (item.weekStart && item.weekEnd) {
+    return item.weekStart === item.weekEnd ? item.weekStart : `${item.weekStart} ~ ${item.weekEnd}`
+  }
+  return item.weekStart || item.weekEnd || item.weekLabel || '未标注周次'
+}
+
+function PlanRow({
+  item,
+  checked,
+  onToggle,
+}: {
+  item: ScheduleItem
+  checked: boolean
+  onToggle: (id: string, selected: boolean) => void
+}) {
+  const detail = [item.owner, item.project, item.module].filter(Boolean).join(' · ')
+  return (
+    <label class={`daily-row plan-row ${checked ? 'is-on' : ''}`}>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onToggle(item.id, (event.currentTarget as HTMLInputElement).checked)}
+      />
+      <span class="daily-row-body">
+        <span class="daily-row-title">{item.task}</span>
+        <span class="daily-row-meta">
+          {detail || '未指定负责人'}
+          {' · '}
+          {planWeekText(item)}
+        </span>
+      </span>
+    </label>
   )
 }
 
@@ -186,7 +242,7 @@ function ToolButton({
   return (
     <button
       type="button"
-      class="tool-btn"
+      class="wf-icon-btn"
       aria-label={label}
       title={label}
       disabled={disabled}
@@ -203,6 +259,10 @@ export function WorkflowPane(props: Props) {
   const [activeNode, setActiveNode] = useState<NodeKey>('sources')
   const [wires, setWires] = useState<Wire[]>([])
   const [svgSize, setSvgSize] = useState({ width: 0, height: 0 })
+  // Distance from the output node's top edge to its input port. Kept in sync
+  // with the generator's outgoing port so the last wire stays level no matter
+  // how tall either card grows.
+  const [outPortTop, setOutPortTop] = useState(245)
   const canvasRef = useRef<HTMLElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const nodeRefs = useRef<Record<string, HTMLElement | null>>({})
@@ -221,6 +281,14 @@ export function WorkflowPane(props: Props) {
   const items = allReportItems(report, !isDaily)
   const manualCount = new Set(items.flatMap((item) => (item.sourceRefs || []).filter((id) => id.startsWith('M')))).size
   const dailyCount = new Set(items.flatMap((item) => (item.sourceRefs || []).filter((id) => id.startsWith('D')))).size
+  const planMatched = props.planCandidates?.matched || []
+  const planPending = props.planCandidates?.pending || []
+  const planTotal = planMatched.length + planPending.length
+  const planSelectedCount = [...planMatched, ...planPending]
+    .filter((item) => props.selectedPlanIds.has(item.id)).length
+  const planCandidateKey = [...planMatched, ...planPending]
+    .map((item) => `${item.id}:${item.updatedAt}`)
+    .join('|')
 
   function bindNode(key: NodeKey) {
     return (element: HTMLElement | null) => {
@@ -267,8 +335,11 @@ export function WorkflowPane(props: Props) {
         const generator = box('generate')
         const output = box('output')
         if (!sources || !context || !generator || !output) return
+        const outPort = Math.round(
+          Math.max(140, Math.min(output.height - 28, generator.y + generator.height / 2 - output.y)) * 10,
+        ) / 10
         const curve = (x1: number, y1: number, x2: number, y2: number) => {
-          const dx = Math.max(34, (x2 - x1) * 0.46)
+          const dx = Math.min(48, Math.max(0, x2 - x1) * 0.5)
           return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
         }
         const next: Wire[] = [
@@ -278,7 +349,7 @@ export function WorkflowPane(props: Props) {
               sources.x + sources.width,
               sources.y + sources.height / 2,
               generator.x,
-              generator.y + generator.height * 0.36,
+              generator.y + generator.height * 0.66,
             ),
           },
           {
@@ -287,7 +358,7 @@ export function WorkflowPane(props: Props) {
               context.x + context.width,
               context.y + context.height / 2,
               generator.x,
-              generator.y + generator.height * 0.66,
+              generator.y + generator.height * 0.36,
             ),
           },
           {
@@ -296,10 +367,11 @@ export function WorkflowPane(props: Props) {
               generator.x + generator.width,
               generator.y + generator.height / 2,
               output.x,
-              output.y + output.height * 0.34,
+              output.y + outPort,
             ),
           },
         ]
+        setOutPortTop((current) => (current === outPort ? current : outPort))
         setWires((current) => (
           current.length === next.length
           && current.every((wire, index) => wire.id === next[index].id && wire.d === next[index].d)
@@ -328,7 +400,17 @@ export function WorkflowPane(props: Props) {
       observer.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [props.kind, props.repos.length, props.eligibleDailies.length, props.result?.historyId, props.generating, props.editing, props.outputMode])
+  }, [
+    props.kind,
+    props.repos.length,
+    props.eligibleDailies.length,
+    props.result?.historyId,
+    props.generating,
+    props.editing,
+    props.outputMode,
+    planSelectedCount,
+    planCandidateKey,
+  ])
 
   useEffect(() => {
     const key = props.result?.historyId ? `${props.result.historyId}:${props.result.savedAt}` : ''
@@ -355,41 +437,47 @@ export function WorkflowPane(props: Props) {
   }, [props.result?.historyId, props.result?.savedAt])
 
   const steps = useMemo(
-    () => [
-      {
-        id: 'sources' as NodeKey,
-        index: '01',
-        title: '输入范围',
-        summary: props.repos.length
-          ? `${props.repos[0].name}${props.repos.length > 1 ? ` +${props.repos.length - 1}` : ''} · ${isDaily ? props.reportDate : `${props.range.since.slice(5, 10)} → ${props.range.until.slice(5, 10)}`}`
-          : isDaily
-            ? `纯文字 · ${props.reportDate}`
-            : '尚未选择项目',
-        done: Boolean(props.repos.length || (isDaily && mustCount)),
-      },
-      {
-        id: 'context' as NodeKey,
-        index: '02',
-        title: '内容补充',
-        summary: `${mustCount || 0} 条补充${!isDaily && props.eligibleDailies.length ? ` · ${includedDailies.length} 份日报` : ''}`,
-        done: Boolean(mustCount || includedDailies.length),
-      },
-      {
-        id: 'generate' as NodeKey,
-        index: '03',
-        title: '生成',
-        summary: props.generating ? `正在生成${props.progress ? ` ${Math.round(props.progress.percent)}%` : ''}` : props.result ? '已生成' : '等待运行',
-        done: Boolean(props.result),
-      },
-      {
-        id: 'output' as NodeKey,
-        index: '04',
-        title: '产物',
-        summary: props.result ? (isDaily ? '日报已就绪' : '短版与归档已就绪') : '等待生成',
-        done: Boolean(props.result),
-      },
-    ],
-    [props.repos, props.range.since, props.range.until, props.reportDate, props.eligibleDailies.length, includedDailies.length, mustCount, props.generating, props.progress, props.result, isDaily],
+    () => {
+      const span = `${props.range.since.slice(5, 10)}–${props.range.until.slice(5, 10)}`
+      const sourceSummary = props.repos.length
+        ? isDaily
+          ? `${props.repos.length > 1 ? `${props.repos.length} 个项目 · ` : ''}${props.reportDate}`
+          : `${props.repos.length} 个项目 · ${span}`
+        : isDaily
+          ? `纯文字 · ${props.reportDate}`
+          : '尚未选择项目'
+      return [
+        {
+          id: 'sources' as NodeKey,
+          index: '01',
+          title: '输入范围',
+          summary: sourceSummary,
+          done: Boolean(props.repos.length || (isDaily && mustCount)),
+        },
+        {
+          id: 'context' as NodeKey,
+          index: '02',
+          title: '内容补充',
+          summary: `${mustCount || 0} 条补充${!isDaily && props.eligibleDailies.length ? ` · ${includedDailies.length} 份日报` : ''}${!isDaily && planSelectedCount ? ` · ${planSelectedCount} 条下周计划` : ''}`,
+          done: Boolean(mustCount || includedDailies.length || (!isDaily && planSelectedCount)),
+        },
+        {
+          id: 'generate' as NodeKey,
+          index: '03',
+          title: '生成',
+          summary: props.generating ? `正在生成${props.progress ? ` ${Math.round(props.progress.percent)}%` : ''}` : props.result ? '已生成' : '等待运行',
+          done: Boolean(props.result),
+        },
+        {
+          id: 'output' as NodeKey,
+          index: '04',
+          title: '产物',
+          summary: props.result ? (isDaily ? '日报已就绪' : '短版与归档已就绪') : '等待生成',
+          done: Boolean(props.result),
+        },
+      ]
+    },
+    [props.repos, props.range.since, props.range.until, props.reportDate, props.eligibleDailies.length, includedDailies.length, mustCount, props.generating, props.progress, props.result, isDaily, planSelectedCount],
   )
 
   const repoCount = scan?.repos?.length || (scan?.path ? 1 : 0)
@@ -405,7 +493,7 @@ export function WorkflowPane(props: Props) {
     <div class="save-strip node-save-strip">
       <span class="save-strip-label"><FolderIcon size={15} /> 存入笔记库</span>
       <select
-        class="mini-select"
+        class="wf-select mini-select"
         value={props.archiveFolder}
         aria-label="选择笔记文件夹"
         onChange={(event) => props.onArchiveFolder((event.currentTarget as HTMLSelectElement).value)}
@@ -414,7 +502,7 @@ export function WorkflowPane(props: Props) {
         {props.folders.map((folder) => <option value={folder} key={folder}>{folder}</option>)}
       </select>
       <select
-        class="mini-select"
+        class="wf-select mini-select"
         value={props.archiveFormat}
         aria-label="归档格式"
         onChange={(event) => props.onArchiveFormat((event.currentTarget as HTMLSelectElement).value as ArchiveFormat)}
@@ -422,7 +510,7 @@ export function WorkflowPane(props: Props) {
         <option value="html">HTML 笔记</option>
         <option value="markdown">Markdown</option>
       </select>
-      <button type="button" class="btn btn-sm" disabled={props.archiveSaving} onClick={props.onSaveArchive}>
+      <button type="button" class="wf-btn wf-btn-sm" disabled={props.archiveSaving} onClick={props.onSaveArchive}>
         {props.archiveSaving ? '保存中…' : <><CheckIcon size={14} /> 保存</>}
       </button>
       <span class={`save-strip-note ${props.archiveError ? 'is-error' : props.archiveSaved ? 'is-saved' : ''}`}>
@@ -449,6 +537,7 @@ export function WorkflowPane(props: Props) {
           <span>{reviewed.length} 条提交</span>
           {manualCount > 0 && <span>{manualCount} 条手动补充</span>}
           {!isDaily && dailyCount > 0 && <span>{dailyCount} 条日报整合</span>}
+          {!isDaily && report.nextSteps.length > 0 && <span>{report.nextSteps.length} 条下周计划</span>}
           <span>{props.result?.engine === 'ai' ? '模型成稿' : '保守草稿'}</span>
         </div>
       </header>
@@ -504,7 +593,9 @@ export function WorkflowPane(props: Props) {
       </div>
 
       <footer class="doc-footer">
-        <span>证据在右侧「证据」面板核对；“补充”和“日报”来自人工输入或已保存日报。</span>
+        <span>{isDaily
+          ? '证据在右侧「证据」面板核对；“补充”来自人工输入；日报只记录当天完成事项。'
+          : '证据在右侧「证据」面板核对；“补充”和“日报”来自人工输入或已保存日报，下周计划来自排期池。'}</span>
         <span class="doc-model">
           {props.result?.provider} / {props.result?.model}
           {props.result?.usage.priced ? ` · ¥${props.result.usage.estimatedCost.toFixed(4)}` : ''}
@@ -558,18 +649,16 @@ export function WorkflowPane(props: Props) {
   )
 
   return (
-    <div class={`workflow-pane ${collapsed ? 'is-rail-collapsed' : ''}`}>
-      <aside class="flow-sidebar">
-        <header class="flow-side-head">
+    <>
+      <aside class={`wf-sidebar flow-sidebar ${collapsed ? 'is-rail-collapsed' : ''}`}>
+        {props.nav}
+        <header class="wf-sidebar-head flow-side-head">
           {!collapsed && (
-            <div>
-              <span class="flow-side-kicker">{isDaily ? 'Daily flow' : 'Weekly flow'}</span>
-              <h1>{isDaily ? '日报流程' : '周报流程'}</h1>
-            </div>
+            <h1>{isDaily ? '日报流程' : '周报流程'}</h1>
           )}
           <button
             type="button"
-            class="quiet-icon flow-collapse"
+            class="wf-icon-btn flow-collapse"
             title={collapsed ? '展开侧栏' : '收起侧栏'}
             aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
             onClick={() => setCollapsed((value) => !value)}
@@ -578,22 +667,29 @@ export function WorkflowPane(props: Props) {
           </button>
         </header>
 
-        <nav class="flow-steps" aria-label="工作流步骤">
-          {steps.map((step) => (
-            <button
-              type="button"
-              key={step.id}
-              class={`flow-step ${activeNode === step.id ? 'is-active' : ''} ${step.done ? 'is-done' : ''}`}
-              title={`${step.title}：${step.summary}`}
-              onClick={() => focusNode(step.id)}
-            >
-              <span class="flow-step-index">{step.done ? <CheckIcon size={13} /> : step.index}</span>
-              <span class="flow-step-copy">
-                <b>{step.title}</b>
-                <small>{step.summary}</small>
-              </span>
-            </button>
-          ))}
+        <nav class="wf-sidebar-nav flow-steps" aria-label="工作流步骤">
+          {steps.map((step) => {
+            const StepIcon = STEP_ICONS[step.id]
+            return (
+              <button
+                type="button"
+                key={step.id}
+                class={`wf-sidebar-row flow-step ${activeNode === step.id ? 'is-active' : ''} ${step.done ? 'is-done' : ''}`}
+                title={`${step.title}：${step.summary}`}
+                onClick={() => focusNode(step.id)}
+              >
+                <StepIcon size={15} />
+                <span class="flow-step-copy">
+                  <b>{step.title}</b>
+                </span>
+                {step.done && (
+                  <span class="flow-step-state" title="已完成">
+                    <CheckIcon size={12} />
+                  </span>
+                )}
+              </button>
+            )
+          })}
         </nav>
 
         {!collapsed && (
@@ -604,7 +700,7 @@ export function WorkflowPane(props: Props) {
           </div>
         )}
 
-        <footer class="flow-side-foot">
+        <footer class="wf-sidebar-footer flow-side-foot">
           {!collapsed && (
             <>
               <span class="local-note"><i aria-hidden="true" /> 本地报告库</span>
@@ -614,7 +710,7 @@ export function WorkflowPane(props: Props) {
         </footer>
       </aside>
 
-      <main class="flow-canvas" ref={canvasRef}>
+      <main class="wf-main flow-canvas" ref={canvasRef}>
         <div class="flow-stage" ref={stageRef}>
           <div class="flow-wire-layer" aria-hidden="true">
             <svg
@@ -654,14 +750,14 @@ export function WorkflowPane(props: Props) {
                       <span class="repo-icon"><FolderIcon size={15} /></span>
                       <div class="repo-info">
                         <div class="repo-name-line">
-                          <b>{item.name}</b>
+                          <b title={item.name}>{item.name}</b>
                           {index === 0 && <span class="primary-mark">主</span>}
                         </div>
                         <span class="repo-path" title={item.path}>{item.path}</span>
                       </div>
                       <button
                         type="button"
-                        class="quiet-icon"
+                        class="wf-icon-btn"
                         title={`移除 ${item.name}`}
                         aria-label={`移除 ${item.name}`}
                         onClick={() => props.onRemoveRepo(item.path)}
@@ -681,11 +777,11 @@ export function WorkflowPane(props: Props) {
                 </div>
               )}
               <div class="repo-actions">
-                <button type="button" class="btn btn-block" onClick={props.onPick} title="一次可选择多个 Git 项目目录">
+                <button type="button" class="wf-btn wf-btn-block" onClick={props.onPick} title="一次可选择多个 Git 项目目录">
                   <FolderIcon size={15} /> 添加项目
                 </button>
                 <select
-                  class="repo-recent"
+                  class="wf-select repo-recent"
                   aria-label="最近项目"
                   value=""
                   onChange={(event) => {
@@ -715,17 +811,18 @@ export function WorkflowPane(props: Props) {
               {isDaily ? (
                 <div class="day-control">
                   <input
+                    class="wf-input"
                     type="date"
                     value={props.reportDate}
                     aria-label="日报日期"
                     onInput={(event) => props.onReportDate((event.currentTarget as HTMLInputElement).value)}
                   />
-                  <button type="button" class="chip" onClick={() => props.onReportDate(localDate(new Date()))}>今天</button>
-                  <button type="button" class="chip" onClick={() => props.onReportDate(yesterday())}>昨天</button>
+                  <button type="button" class="wf-btn wf-btn-sm" onClick={() => props.onReportDate(localDate(new Date()))}>今天</button>
+                  <button type="button" class="wf-btn wf-btn-sm" onClick={() => props.onReportDate(yesterday())}>昨天</button>
                 </div>
               ) : (
                 <>
-                  <div class="segmented">
+                  <div class="wf-seg segmented">
                     {presets.map((preset) => (
                       <button
                         type="button"
@@ -741,11 +838,11 @@ export function WorkflowPane(props: Props) {
                     <div class="date-fields">
                       <label>
                         <span>开始</span>
-                        <input type="date" value={props.customSince} onInput={(event) => props.onCustomSince((event.currentTarget as HTMLInputElement).value)} />
+                        <input class="wf-input" type="date" value={props.customSince} onInput={(event) => props.onCustomSince((event.currentTarget as HTMLInputElement).value)} />
                       </label>
                       <label>
                         <span>结束</span>
-                        <input type="date" value={props.customUntil} onInput={(event) => props.onCustomUntil((event.currentTarget as HTMLInputElement).value)} />
+                        <input class="wf-input" type="date" value={props.customUntil} onInput={(event) => props.onCustomUntil((event.currentTarget as HTMLInputElement).value)} />
                       </label>
                     </div>
                   )}
@@ -784,7 +881,7 @@ export function WorkflowPane(props: Props) {
                   value={props.extra}
                   placeholder={isDaily
                     ? '开会确认了什么需求？\n遗留问题打算怎么解决？'
-                    : '会议结论、业务结果、验收情况\n每行一条，会和提交记录一起整理'}
+                    : '会议结论、业务结果\n验收情况、后续安排\n每行一条，会和提交一起整理'}
                   onInput={(event) => props.onExtra((event.currentTarget as HTMLTextAreaElement).value)}
                 />
               </div>
@@ -803,8 +900,8 @@ export function WorkflowPane(props: Props) {
                       <span>{props.eligibleDailies.length ? `${includedDailies.length} / ${props.eligibleDailies.length}` : '0'}</span>
                       {props.eligibleDailies.length > 0 && (
                         <>
-                          <button type="button" class="text-btn" onClick={props.onSelectAllDailies}>全选</button>
-                          <button type="button" class="text-btn" onClick={props.onClearDailies}>清空</button>
+                          <button type="button" class="wf-btn wf-btn-ghost wf-btn-sm" onClick={props.onSelectAllDailies}>全选</button>
+                          <button type="button" class="wf-btn wf-btn-ghost wf-btn-sm" onClick={props.onClearDailies}>清空</button>
                         </>
                       )}
                     </div>
@@ -830,6 +927,61 @@ export function WorkflowPane(props: Props) {
                     </div>
                   ) : (
                     <p class="block-empty">这个周期还没有日报。在「日报」里生成后会自动出现在这里。</p>
+                  )}
+
+                  <div class="node-divider" />
+                  <div class="node-field-head">
+                    <span>下周计划 · 来自排期池</span>
+                    <div class="inline-actions">
+                      <span>{props.planCandidates ? `${planSelectedCount} / ${planTotal}` : '读取中'}</span>
+                      {planTotal > 0 && (
+                        <>
+                          <button type="button" class="wf-btn wf-btn-ghost wf-btn-sm" onClick={props.onSelectAllPlans}>全选</button>
+                          <button type="button" class="wf-btn wf-btn-ghost wf-btn-sm" onClick={props.onClearPlans}>清空</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  {!props.planCandidates ? (
+                    <p class="block-empty">正在读取排期池里的下周安排…</p>
+                  ) : planTotal > 0 ? (
+                    <>
+                      <div class="daily-list plan-list">
+                        {planMatched.map((item) => (
+                          <PlanRow
+                            key={item.id}
+                            item={item}
+                            checked={props.selectedPlanIds.has(item.id)}
+                            onToggle={props.onTogglePlan}
+                          />
+                        ))}
+                        {planPending.length > 0 && (
+                          <details class="plan-pending">
+                            <summary>待定周次 {planPending.length} 条（默认不纳入）</summary>
+                            {planPending.map((item) => (
+                              <PlanRow
+                                key={item.id}
+                                item={item}
+                                checked={props.selectedPlanIds.has(item.id)}
+                                onToggle={props.onTogglePlan}
+                              />
+                            ))}
+                          </details>
+                        )}
+                      </div>
+                      <div class="plan-foot">
+                        <span>下周范围 {props.planCandidates.targetStart} ~ {props.planCandidates.targetEnd}</span>
+                        <button type="button" class="wf-btn wf-btn-ghost wf-btn-sm" onClick={props.onOpenSchedulePool}>管理排期池</button>
+                      </div>
+                    </>
+                  ) : (
+                    <div class="plan-empty">
+                      <p class="block-empty">
+                        {props.planCandidates.targetStart} ~ {props.planCandidates.targetEnd} 还没有排期。
+                        导入官方排期后会自动列出“我的部分”。
+                      </p>
+                      <button type="button" class="wf-btn wf-btn-ghost wf-btn-sm" onClick={props.onOpenSchedulePool}>去排期池添加</button>
+                    </div>
                   )}
                 </>
               )}
@@ -859,7 +1011,7 @@ export function WorkflowPane(props: Props) {
             </header>
             <div class="node-body">
               <div class="node-field-head"><span>语气</span><span>{props.tone === 'detailed' ? '详细' : props.tone === 'concise' ? '精简' : '标准'}</span></div>
-              <div class="tone-row" role="group" aria-label="写作语气">
+              <div class="wf-seg tone-row" role="group" aria-label="写作语气">
                 {([
                   ['concise', '精简'],
                   ['standard', '标准'],
@@ -882,26 +1034,27 @@ export function WorkflowPane(props: Props) {
                   <ChevronIcon size={14} class="advanced-chevron" />
                 </summary>
                 <div class="node-advanced-body">
-                  <label class="field">
+                  <label class="wf-field">
                     <span>作者</span>
                     <input
+                      class="wf-input"
                       value={props.author}
-                      placeholder="留空 = 全部作者"
+                      placeholder="留空 = 全部作者，多个用、分隔"
                       spellcheck={false}
                       onInput={(event) => props.onAuthor((event.currentTarget as HTMLInputElement).value)}
                     />
                   </label>
                   {props.repo?.author && (
-                    <button type="button" class="text-btn author-pick" onClick={() => props.onAuthor(props.repo?.author || '')}>
+                    <button type="button" class="wf-btn wf-btn-ghost wf-btn-sm author-pick" onClick={() => props.onAuthor(props.repo?.author || '')}>
                       使用当前作者 · {props.repo.author}
                     </button>
                   )}
                   <div class="check-group">
-                    <label class="check-row">
+                    <label class="wf-check">
                       <input type="checkbox" checked={props.excludeMerges} onChange={(event) => props.onExcludeMerges((event.currentTarget as HTMLInputElement).checked)} />
                       <span>排除合并提交</span>
                     </label>
-                    <label class="check-row">
+                    <label class="wf-check">
                       <input type="checkbox" checked={props.excludeBots} onChange={(event) => props.onExcludeBots((event.currentTarget as HTMLInputElement).checked)} />
                       <span>排除机器人提交</span>
                     </label>
@@ -918,13 +1071,13 @@ export function WorkflowPane(props: Props) {
                   <div class="gen-progress-track">
                     <i style={{ width: `${Math.max(2, props.progress?.percent || 0)}%` }} />
                   </div>
-                  <button type="button" class="btn gen-cancel" onClick={props.onCancelGenerate}>取消生成</button>
+                  <button type="button" class="wf-btn gen-cancel" onClick={props.onCancelGenerate}>取消生成</button>
                 </div>
               ) : (
                 <div class="gen-idle">
                   <button
                     type="button"
-                    class="btn btn-primary gen-cta"
+                    class="wf-btn wf-btn-primary gen-cta"
                     disabled={!props.canGenerate || props.busy}
                     onClick={props.onGenerate}
                   >
@@ -933,8 +1086,10 @@ export function WorkflowPane(props: Props) {
                   </button>
                   <p class="gen-hint">
                     {props.canGenerate
-                      ? `${scan ? `${reviewed.length} 条提交` : '无代码提交'} · ${mustCount} 条补充${!isDaily && includedDailies.length ? ` · ${includedDailies.length} 份日报` : ''}`
-                      : '先添加项目，或填写“必须包含”。'}
+                      ? `${scan ? `${reviewed.length} 条提交` : '无代码提交'} · ${mustCount} 条补充${!isDaily && includedDailies.length ? ` · ${includedDailies.length} 份日报` : ''}${!isDaily && planSelectedCount ? ` · ${planSelectedCount} 条下周计划` : ''}`
+                      : isDaily
+                        ? '先添加项目，或填写“必须包含”。'
+                        : '先添加项目、填写“必须包含”，或导入一份可用日报。'}
                   </p>
                 </div>
               )}
@@ -946,16 +1101,16 @@ export function WorkflowPane(props: Props) {
             class={`flow-node node-output ${activeNode === 'output' ? 'is-active' : ''} ${props.generating ? 'is-running' : ''}`}
             onPointerDown={() => setActiveNode('output')}
           >
-            <span class="node-port is-in" aria-hidden="true" />
+            <span class="node-port is-in" aria-hidden="true" style={{ top: `${outPortTop}px` }} />
             <header class="node-head node-output-head">
               <span class="node-index">04</span>
-              <h2>{outputTitle}</h2>
+              <h2>{isDaily ? outputTitle : '产物'}</h2>
               <span class={`node-status ${props.generating ? 'is-running' : props.result ? 'is-ready' : ''}`}>{outputStatus}</span>
             </header>
             <div class="node-output-tools">
               <div class="node-output-mode">
                 {!isDaily ? (
-                  <div class="view-switch" role="tablist" aria-label="周报产物">
+                  <div class="wf-seg view-switch" role="tablist" aria-label="周报产物">
                     <button
                       type="button"
                       role="tab"
@@ -983,7 +1138,7 @@ export function WorkflowPane(props: Props) {
                 {props.result && (isDaily || props.outputMode === 'archive') && (
                   <button
                     type="button"
-                    class="btn btn-primary btn-sm report-copy-btn"
+                    class="wf-btn wf-btn-primary wf-btn-sm report-copy-btn"
                     title="一键复制纯文本正文，可直接粘贴（不含证据编号）"
                     aria-label={isDaily ? '一键复制日报正文' : '一键复制完整周报正文'}
                     onClick={props.onCopyReport}
@@ -992,9 +1147,9 @@ export function WorkflowPane(props: Props) {
                   </button>
                 )}
                 {scan?.commits.length ? (
-                  <button type="button" class="text-btn evidence-trigger" onClick={props.onOpenEvidence}>查看证据</button>
+                  <button type="button" class="wf-btn wf-btn-ghost wf-btn-sm evidence-trigger" onClick={props.onOpenEvidence}>查看证据</button>
                 ) : null}
-                {toolActions}
+                {props.result && toolActions}
               </div>
             </div>
 
@@ -1038,16 +1193,15 @@ export function WorkflowPane(props: Props) {
                     />
                     <footer class="paper-foot">
                       <span>{briefLines.length} 条 · {briefChars} 字 · 不含证据编号</span>
-                      <button type="button" class="btn btn-primary" onClick={props.onCopyBrief}>
+                      <button type="button" class="wf-btn wf-btn-primary" onClick={props.onCopyBrief}>
                         <CopyIcon size={15} /> 复制整段
                       </button>
                     </footer>
                   </article>
                 ) : (
                   <div class="output-empty">
-                    <span class="placeholder-kicker">公司短版</span>
                     <h3>这里会得到可上报的完成事项。</h3>
-                    <p>按业务栏目分组编号；会议结论、补充内容和所选日报会一起并入，风险和计划不会混进来。</p>
+                    <p>按业务栏目分组编号；会议结论、补充和所选日报一起并入完成事项，风险单列，下周计划来自排期池。</p>
                     <div class="fact-row">
                       <span><b>{reviewed.length}</b> 条提交</span>
                       <span><b>{scan?.scannedBranches || 0}</b> 个分支引用</span>
@@ -1062,7 +1216,6 @@ export function WorkflowPane(props: Props) {
                   ? (props.editing ? markdownEditor : archiveDocument)
                   : (
                     <div class="output-empty">
-                      <span class="placeholder-kicker">完整归档</span>
                       <h3>摘要、完成事项、风险与计划，都留在同一份档案里。</h3>
                       <p>生成后可以复制、下载 Markdown，也可以带“周报”标签保存到笔记库。</p>
                     </div>
@@ -1072,6 +1225,6 @@ export function WorkflowPane(props: Props) {
           </section>
         </div>
       </main>
-    </div>
+    </>
   )
 }

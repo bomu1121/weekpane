@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { ReportKind, ReportRecord, ReportSummary } from '../types'
 import { rpc } from '../lib/transport'
@@ -19,6 +20,7 @@ import {
 } from './Icons'
 
 type Props = {
+  nav?: ComponentChildren
   reports: ReportSummary[]
   onSummary: (summary: ReportSummary) => void
   onDeleted: (id: string) => void
@@ -311,9 +313,10 @@ export function LibraryPane(props: Props) {
   }
 
   return (
-    <div class="library-pane">
-      <aside class="library-sidebar">
-        <header class="library-side-head">
+    <>
+      <aside class="wf-sidebar library-sidebar">
+        {props.nav}
+        <header class="wf-sidebar-head library-side-head">
           <div>
             <div class="library-head-kicker">资料库</div>
             <h1>报告库</h1>
@@ -322,7 +325,7 @@ export function LibraryPane(props: Props) {
         </header>
 
         <div class="library-tools">
-          <label class="search-field">
+          <label class="wf-search library-search">
             <SearchIcon size={13} />
             <input
               value={query}
@@ -331,13 +334,13 @@ export function LibraryPane(props: Props) {
               onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
             />
             {query && (
-              <button type="button" class="search-clear" title="清空" onClick={() => setQuery('')}>
+              <button type="button" class="wf-search-clear" title="清空" onClick={() => setQuery('')}>
                 <XIcon size={12} />
               </button>
             )}
           </label>
           <div class="library-filter-grid">
-            <div class="library-kind-seg" role="group" aria-label="报告类型">
+            <div class="wf-seg library-kind-seg" role="group" aria-label="报告类型">
               {([
                 ['all', `全部 ${counts.all}`],
                 ['weekly', `周报 ${counts.weekly}`],
@@ -354,7 +357,7 @@ export function LibraryPane(props: Props) {
               ))}
             </div>
             <select
-              class="library-select"
+              class="wf-select library-select"
               aria-label="按分组筛选"
               value={folderFilter}
               onChange={(event) => setFolderFilter((event.currentTarget as HTMLSelectElement).value)}
@@ -366,7 +369,7 @@ export function LibraryPane(props: Props) {
           <div class="library-result-row">
             <span>显示 {filtered.length} / {counts.all}</span>
             <select
-              class="library-select is-compact"
+              class="wf-select library-select is-compact"
               aria-label="排序方式"
               value={sortMode}
               onChange={(event) => setSortMode((event.currentTarget as HTMLSelectElement).value as SortMode)}
@@ -378,7 +381,7 @@ export function LibraryPane(props: Props) {
           </div>
         </div>
 
-        <div class="library-list">
+        <div class="wf-sidebar-nav library-list">
           {filtered.map((item) => {
             const kind = reportKind(item.kind)
             const active = selectedId === item.id
@@ -419,7 +422,7 @@ export function LibraryPane(props: Props) {
         </div>
       </aside>
 
-      <main class="library-detail">
+      <main class="wf-main library-detail">
         {error && (
           <div class="app-banner is-error library-error">
             <span>{error}</span>
@@ -457,18 +460,18 @@ export function LibraryPane(props: Props) {
                 </div>
               </div>
               <div class="library-detail-actions">
-                <button type="button" class="btn btn-primary btn-sm" onClick={() => void openInWorkspace()}>
+                <button type="button" class="wf-btn wf-btn-primary wf-btn-sm" onClick={() => void openInWorkspace()}>
                   在工作台打开
                 </button>
-                <button type="button" class="tool-btn" title="复制 Markdown" aria-label="复制 Markdown" onClick={() => void copyMarkdown()}>
+                <button type="button" class="wf-icon-btn" title="复制 Markdown" aria-label="复制 Markdown" onClick={() => void copyMarkdown()}>
                   <CopyIcon size={15} />
                 </button>
-                <button type="button" class="tool-btn" title="下载 Markdown" aria-label="下载 Markdown" onClick={downloadMarkdown}>
+                <button type="button" class="wf-icon-btn" title="下载 Markdown" aria-label="下载 Markdown" onClick={downloadMarkdown}>
                   <DownloadIcon size={15} />
                 </button>
                 <button
                   type="button"
-                  class="tool-btn organize-toggle"
+                  class="wf-icon-btn organize-toggle"
                   title="整理信息"
                   aria-label="整理信息"
                   aria-expanded={organizeOpen}
@@ -476,7 +479,7 @@ export function LibraryPane(props: Props) {
                 >
                   <TagIcon size={15} />
                 </button>
-                <button type="button" class="tool-btn library-delete-btn" title="删除记录" aria-label="删除记录" onClick={() => setPendingDelete(
+                <button type="button" class="wf-icon-btn library-delete-btn" title="删除记录" aria-label="删除记录" onClick={() => setPendingDelete(
                   props.reports.find((item) => item.id === record.id) || {
                     ...record,
                     kind: activeKind,
@@ -502,13 +505,14 @@ export function LibraryPane(props: Props) {
             </header>
 
             <div class={`library-organize ${organizeOpen ? 'is-open' : ''}`}>
-              <label class="library-org-field is-title">
+              <label class="wf-field library-org-field is-title">
                 <span>标题</span>
-                <input value={title} onInput={(event) => setTitle((event.currentTarget as HTMLInputElement).value)} />
+                <input class="wf-input" value={title} onInput={(event) => setTitle((event.currentTarget as HTMLInputElement).value)} />
               </label>
-              <label class="library-org-field">
+              <label class="wf-field library-org-field">
                 <span>分组</span>
                 <input
+                  class="wf-input"
                   list="wp-library-folders"
                   value={folder}
                   placeholder="待整理"
@@ -518,9 +522,10 @@ export function LibraryPane(props: Props) {
                   {folderOptions.map((item) => <option value={item} key={item} />)}
                 </datalist>
               </label>
-              <label class="library-org-field is-tags">
+              <label class="wf-field library-org-field is-tags">
                 <span><TagIcon size={12} /> 标签</span>
                 <input
+                  class="wf-input"
                   value={tagsText}
                   placeholder="用逗号分隔"
                   onInput={(event) => setTagsText((event.currentTarget as HTMLInputElement).value)}
@@ -528,7 +533,7 @@ export function LibraryPane(props: Props) {
               </label>
               <button
                 type="button"
-                class={`btn btn-sm library-pin-btn ${pinned ? 'is-on' : ''}`}
+                class={`wf-btn wf-btn-sm library-pin-btn ${pinned ? 'is-on' : ''}`}
                 title={pinned ? '取消置顶' : '置顶这份报告'}
                 onClick={() => void saveMeta(!pinned)}
                 disabled={metaSaving}
@@ -537,7 +542,7 @@ export function LibraryPane(props: Props) {
               </button>
               <button
                 type="button"
-                class="btn btn-primary btn-sm"
+                class="wf-btn wf-btn-primary wf-btn-sm"
                 onClick={() => void saveMeta()}
                 disabled={metaSaving}
               >
@@ -546,11 +551,11 @@ export function LibraryPane(props: Props) {
             </div>
 
             <div class="library-doc-bar">
-              <div class="library-doc-tabs" role="tablist" aria-label="报告查看方式">
-                <button type="button" role="tab" aria-selected={!editing} class={!editing ? 'is-active' : ''} onClick={() => setEditing(false)}>
+              <div class="wf-tabs library-doc-tabs" role="tablist" aria-label="报告查看方式">
+                <button type="button" role="tab" aria-selected={!editing} class={`wf-tab ${!editing ? 'is-active' : ''}`} onClick={() => setEditing(false)}>
                   预览
                 </button>
-                <button type="button" role="tab" aria-selected={editing} class={editing ? 'is-active' : ''} onClick={() => setEditing(true)}>
+                <button type="button" role="tab" aria-selected={editing} class={`wf-tab ${editing ? 'is-active' : ''}`} onClick={() => setEditing(true)}>
                   编辑 Markdown
                 </button>
               </div>
@@ -599,6 +604,6 @@ export function LibraryPane(props: Props) {
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => void confirmDelete()}
       />
-    </div>
+    </>
   )
 }

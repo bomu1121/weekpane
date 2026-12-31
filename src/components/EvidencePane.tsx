@@ -71,21 +71,21 @@ export function EvidencePane(props: Props) {
   }, [props.highlight, props.result])
 
   return (
-    <aside class="evidence-pane">
-      <header class="evidence-head">
+    <aside class="wf-inspector evidence-pane">
+      <header class="wf-sidebar-head evidence-head">
         <div class="evidence-head-copy">
           <div class="evidence-kicker">提交证据</div>
           <div class="evidence-count">
             <b>{selected}</b> / {props.scan.commits.length} 条纳入
           </div>
         </div>
-        <button type="button" class="quiet-icon" title="收起证据栏" aria-label="收起证据栏" onClick={props.onClose}>
+        <button type="button" class="wf-icon-btn" title="收起证据栏" aria-label="收起证据栏" onClick={props.onClose}>
           <XIcon size={15} />
         </button>
       </header>
 
       <div class="evidence-tools">
-        <label class="search-field">
+        <label class="wf-search">
           <SearchIcon size={13} />
           <input
             value={query}
@@ -94,14 +94,16 @@ export function EvidencePane(props: Props) {
             onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
           />
           {query && (
-            <button type="button" class="search-clear" onClick={() => setQuery('')} title="清空">
+            <button type="button" class="wf-search-clear" onClick={() => setQuery('')} title="清空">
               <XIcon size={12} />
             </button>
           )}
         </label>
         <div class="evidence-tabs">
-          <button type="button" class={mode === 'day' ? 'is-active' : ''} onClick={() => setMode('day')}>按天</button>
-          <button type="button" class={mode === 'branch' ? 'is-active' : ''} onClick={() => setMode('branch')}>按分支</button>
+          <div class="wf-seg evidence-mode-seg" role="group" aria-label="证据分组方式">
+            <button type="button" class={mode === 'day' ? 'is-active' : ''} onClick={() => setMode('day')}>按天</button>
+            <button type="button" class={mode === 'branch' ? 'is-active' : ''} onClick={() => setMode('branch')}>按分支</button>
+          </div>
           <span class="evidence-spacer" />
           <button type="button" class="mini-link" onClick={() => props.onAll(true)}>全选</button>
           <button type="button" class="mini-link" onClick={() => props.onAll(false)}>清空</button>

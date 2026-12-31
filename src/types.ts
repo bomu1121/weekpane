@@ -92,6 +92,7 @@ export interface ReportItem {
   summary: string
   evidenceIds: string[]
   sourceRefs?: string[]
+  planRefs?: string[]
 }
 
 export interface ReportSection {
@@ -191,6 +192,202 @@ export interface ReportRecord {
   folder?: string
   tags?: string[]
   pinned?: boolean
+  planItems?: ScheduleItem[]
+}
+
+export interface ScheduleDoc {
+  id: string
+  createdAt: number
+  updatedAt: number
+  title: string
+  sourceKind: string
+  fileName: string
+  contentHash: string
+  weekScope: string
+  status: string
+  rawText: string
+}
+
+export interface ScheduleDocSummary {
+  id: string
+  createdAt: number
+  updatedAt: number
+  title: string
+  sourceKind: string
+  fileName: string
+  contentHash: string
+  weekScope: string
+  status: string
+  itemCount: number
+  mineCount: number
+  excerpt: string
+}
+
+export interface ScheduleItem {
+  id: string
+  docId: string
+  docTitle: string
+  createdAt: number
+  updatedAt: number
+  sortOrder: number
+  task: string
+  project: string
+  module: string
+  owner: string
+  weekStart: string
+  weekEnd: string
+  weekLabel: string
+  status: string
+  mine: boolean
+  mineOverride: number
+  sourceRef: string
+  rawText: string
+  note: string
+  stage: string
+  platform: string
+  nature: string
+  prerequisite: string
+  wave: string
+  complexity: string
+  deadline: string
+  estimatedDays: string
+  linkedItems: string
+  deliveryNote: string
+  checklist: string[]
+}
+
+export interface ScheduleDraftItem {
+  task: string
+  project: string
+  module: string
+  owner: string
+  weekStart: string
+  weekEnd: string
+  weekLabel: string
+  status: string
+  mine: boolean
+  mineOverride: number
+  sourceRef: string
+  rawText: string
+  note: string
+  stage: string
+  platform: string
+  nature: string
+  prerequisite: string
+  wave: string
+  complexity: string
+  deadline: string
+  estimatedDays: string
+  linkedItems: string
+  deliveryNote: string
+  checklist: string[]
+}
+
+export interface ScheduleImportDoc {
+  sourceKind: string
+  fileName: string
+  title: string
+  rawText: string
+  weekScope: string
+  contentHash: string
+  sourcePath: string
+  duplicateOf: string
+  warnings: string[]
+  items: ScheduleDraftItem[]
+}
+
+export interface ScheduleImportPreview {
+  docs: ScheduleImportDoc[]
+  errors: string[]
+  authorTerms: string[]
+}
+
+export interface ScheduleDocDetail {
+  doc: ScheduleDoc
+  items: ScheduleItem[]
+}
+
+export interface PlanCandidates {
+  targetStart: string
+  targetEnd: string
+  matched: ScheduleItem[]
+  pending: ScheduleItem[]
+  authorTerms: string[]
+}
+
+export interface PreviewScheduleImportParams {
+  paths?: string[]
+  text?: string
+  title?: string
+  weekScope?: string
+}
+
+export interface SaveScheduleSourceParams {
+  title: string
+  sourceKind: string
+  fileName: string
+  contentHash: string
+  rawText: string
+  weekScope: string
+  sourcePath?: string
+  items: ScheduleDraftItem[]
+}
+
+export interface UpdateScheduleSourceParams {
+  id: string
+  title?: string
+  weekScope?: string
+  status?: string
+}
+
+export interface CreateScheduleItemParams {
+  docId: string
+  task: string
+  project?: string
+  module?: string
+  owner?: string
+  weekStart?: string
+  weekEnd?: string
+  weekLabel?: string
+  status?: string
+  mineOverride?: number
+  note?: string
+  stage?: string
+  platform?: string
+  nature?: string
+  prerequisite?: string
+  wave?: string
+  complexity?: string
+  deadline?: string
+  estimatedDays?: string
+  linkedItems?: string
+  deliveryNote?: string
+  checklist?: string[]
+}
+
+export interface UpdateScheduleItemParams {
+  id: string
+  task?: string
+  project?: string
+  module?: string
+  owner?: string
+  weekStart?: string
+  weekEnd?: string
+  weekLabel?: string
+  status?: string
+  mineOverride?: number
+  note?: string
+  stage?: string
+  platform?: string
+  nature?: string
+  prerequisite?: string
+  wave?: string
+  complexity?: string
+  deadline?: string
+  estimatedDays?: string
+  linkedItems?: string
+  deliveryNote?: string
+  checklist?: string[]
 }
 
 export type ArchiveFormat = 'html' | 'markdown'
@@ -233,6 +430,7 @@ export interface GenerateParams extends ScanParams {
   kind?: ReportKind
   reportDate?: string
   dailyIds?: string[]
+  scheduleItemIds?: string[]
 }
 
 export type RangePreset = 'last-week' | 'this-week' | 'last-7-days' | 'custom'

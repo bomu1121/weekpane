@@ -1,6 +1,6 @@
 # Architecture
 
-WeekPane is an output-first daily/weekly workbench rendered inside a sandboxed plugin panel. The topbar switches between 周报、日报 and 报告库; commit evidence is a drawer, not a permanent third column. The weekly/daily workspaces are laid out as a four-node canvas workflow with a collapsible flow rail on the left.
+WeekPane is an output-first daily/weekly workbench rendered inside a sandboxed plugin panel. The topbar switches between 周报、日报、排期池 and 报告库; commit evidence is a drawer, not a permanent third column. The weekly/daily workspaces are laid out as a four-node canvas workflow with a collapsible flow rail on the left.
 
 ## Runtime flow
 
@@ -10,6 +10,7 @@ Wensu main window
       └─ sandboxed iframe
           └─ WeekPane (Preact)
               ├─ WorkflowPane   collapsible flow rail + node canvas (sources, context, generate, output)
+              ├─ SchedulePane   schedule pool: documents, import preview, items and author matching
               ├─ LibraryPane    unified report library: search/filter, organize, preview/edit Markdown
               └─ EvidencePane   commits grouped by day or branch (on demand)
 
@@ -17,7 +18,8 @@ WeekPane --pane:rpc (week.read/week.ai/week.archive)--> PluginPanelHost
                                               --capability registry--> weekpane_rpc
                                                                        ├─ git CLI
                                                                        ├─ production::clients::chat
-                                                                       └─ weekpane/library/<id>.json
+                                                                       └─ yebian.sqlite / weekpane_reports
+                                                                          weekpane_schedule_docs / weekpane_schedule_items
 ```
 
 The iframe never receives a shell, Tauri IPC, or arbitrary filesystem access. It receives only scan results, report records and theme tokens.
@@ -28,6 +30,7 @@ The iframe never receives a shell, Tauri IPC, or arbitrary filesystem access. It
 | --- | --- |
 | `src/App.tsx` | Workspace switching, scanning, daily/weekly generation, daily selection, output mode, draft autosave |
 | `src/components/WorkflowPane.tsx` | Canvas workflow: flow rail, four nodes (project/range, required info + daily picker, tone/filters/generate, brief/archive/daily output), measured SVG wires, running and output states |
+| `src/components/SchedulePane.tsx` | Schedule pool workspace: document list/search/filters, two-phase file/text import preview, editable document and item details, archive/restore/delete, per-item "my part" override |
 | `src/components/LibraryPane.tsx` | Unified report library: filters/search/sort, grouping/tags/pin, Markdown preview and autosave editor |
 | `src/components/EvidencePane.tsx` | Commit evidence grouped by day/branch, search, exclusion |
 | `src/lib/wensu-pane.ts` | Zero-dependency host SDK: `pane:` ready/painted/rpc/theme/active |
@@ -47,6 +50,11 @@ The iframe never receives a shell, Tauri IPC, or arbitrary filesystem access. It
 - Opening a library record back in the workbench restores the saved scan snapshot, result, exclusions, required context and Markdown without re-scanning.
 - Excluding or including a commit invalidates the current generated result; the user must generate again.
 - Daily reports never carry `nextSteps` or a 「明日计划」 section: the host prompt/schema omits plans, parsed and fallback daily reports are stripped of plan fields/sections, and legacy daily Markdown is cleaned when loaded, saved, exported or folded into a weekly report. Weekly reports keep 「下周计划」.
+- Schedule documents and items live in the synced `weekpane_schedule_docs` / `weekpane_schedule_items` tables. Import never writes directly: `previewScheduleImport` returns editable drafts, and only `saveScheduleSource` after confirmation stores the document plus its edited items. Archiving a document hides it from plan candidates without deleting it; deleting a document leaves historical report snapshots intact.
+- Schedule ownership is derived from the same persisted author filter (`念前、陈亮衡`) plus self phrases; a per-item `mineOverride` (`1` mine, `-1` not mine, `0` auto) wins over automatic matching, and saving a new author filter recomputes non-overridden items.
+- The weekly workspace queries `listNextWeekPlanCandidates` for its current range. On first entry to a target next-week window all `matched` items are selected; `pending` items without week dates stay collapsed and unselected by default. Refreshing the same range preserves explicit selections, adopts newly matched ids and drops ids that no longer exist. Opening a historical weekly report restores the selection from `record.planItems`.
+- Weekly generation sends `scheduleItemIds`; the host keeps schedule plans separate from Git-evidenced completed items, validates `planRefs`, and deterministically appends any selected plan item the model omits. A weekly report may contain only schedule plans with no Git commits. Daily reports ignore plans.
+- Switching to 排期池 does not trigger a Git scan and does not clear the current generated output; the pool refreshes its own document list and bumps the plan-candidate tick after any save.
 - The generated Markdown and company brief are saved immediately. Later manual edits are debounced by 700 ms in the workbench and 800 ms in the library.
 - If draft saving fails, the generated report remains on screen and the user sees a warning; switching workspace flushes the current draft first.
 - Library organization changes are saved explicitly via 「保存整理」 and update `folder` / `tags` / `pinned` / `title` without re-running generation.

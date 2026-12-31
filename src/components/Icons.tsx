@@ -51,6 +51,9 @@ export const CheckIcon = (props: Props) => (
 export const XIcon = (props: Props) => (
   <Svg {...props}><path d="m6 6 12 12M18 6 6 18" /></Svg>
 )
+export const PlusIcon = (props: Props) => (
+  <Svg {...props}><path d="M12 5v14M5 12h14" /></Svg>
+)
 export const SearchIcon = (props: Props) => (
   <Svg {...props}><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></Svg>
 )
